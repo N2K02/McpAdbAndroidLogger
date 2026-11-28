@@ -58,18 +58,49 @@ async function authorize(request, env) {
       const headers = consent.headers;
       for (const [key, value] of Object.entries(SECURITY)) headers.set(key, value);
       headers.set("Content-Type", "text/html; charset=utf-8");
-      return new Response(`<!doctype html><html lang="en"><meta charset="utf-8">
-<title>Approve Logger access</title><h1>Approve Logger access</h1>
-<p><strong>${escapeHtml(details.clientName)}</strong> is requesting read-only Android diagnostics
-(${SCOPE}) on enrolled devices. The authorization will be sent to
-<strong>${escapeHtml(details.redirectHost)}</strong>.</p>
-<p>This client supplied its own display name. Continue only if you started this connection and recognize the destination.${details.redirectIsLoopback ? " The destination is a local app." : ""}</p>
-<form method="post" action="/oauth/authorize">
+      // The same registered callback must be allowed for the browser's form redirect.
+      // Inline styling is permitted only by a per-response nonce; scripts stay blocked.
+      const callback = new URL(auth.redirectUri);
+      if (!["https:", "http:"].includes(callback.protocol) || callback.username || callback.password ||
+          !/^[A-Za-z0-9.\[\]:-]+$/.test(callback.hostname)) return response(400, "Invalid callback");
+      const nonce = crypto.randomUUID();
+      headers.set("Content-Security-Policy",
+        "default-src 'none'; style-src 'nonce-" + nonce + "'; form-action 'self' " +
+        callback.origin + "; frame-ancestors 'none'; base-uri 'none'");
+      return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCP authorization</title>
+<style nonce="${nonce}">
+*{box-sizing:border-box}
+html{color-scheme:dark;background:#111827;color:#f9fafb}
+body{font-family:system-ui,sans-serif;max-width:440px;margin:5vh auto;padding:24px;line-height:1.5}
+h2{font-size:1.5rem;line-height:1.25;overflow-wrap:anywhere;margin:0 0 16px}
+p{margin:0 0 16px;overflow-wrap:anywhere}
+.brand{font-size:.875rem;font-weight:600;color:#a5b4fc;margin-bottom:16px}
+.label{display:block;font-size:.875rem;color:#d1d5db;margin-top:20px}
+input,button{font:inherit;padding:12px;border-radius:8px;width:100%;margin-top:12px}
+input{background:#1f2937;color:#f9fafb;border:1px solid #6b7280;min-width:0}
+input:focus-visible,button:focus-visible{outline:2px solid #a5b4fc;outline-offset:3px}
+button{background:#4f46e5;color:white;border:0;font-weight:600;cursor:pointer}
+button.secondary{background:transparent;border:1px solid #6b7280;color:#e5e7eb}
+.note{color:#9ca3af;font-size:.875rem;margin-top:18px}
+@media(max-width:480px){body{margin:0 auto;padding:24px}}
+</style></head><body><main>
+<p class="brand">McpAdbAndroidLogger</p>
+<h2>Authorize ${escapeHtml(details.clientName)}</h2>
+<p>Requesting callback domain: <strong>${escapeHtml(details.redirectHost)}</strong>.</p>
+<p>Grant this agent read-only access to Android diagnostic logs on enrolled devices (${SCOPE}).</p>
+<p>Check the client name and callback domain before approving.${details.redirectIsLoopback ? " The destination is a local app." : ""} The client supplied its own display name.</p>
+<form id="approval-form" method="post" action="/oauth/authorize">
 <input type="hidden" name="handle" value="${escapeHtml(consent.handle)}">
-<label>Logger owner sign-in key <input name="owner_key" type="password" maxlength="128" autocomplete="current-password"></label>
-<button name="decision" value="approve">Allow</button>
-<button name="decision" value="deny">Deny</button>
-</form></html>`, { headers });
+<label class="label" for="access-key">MCP access key</label>
+<input id="access-key" name="owner_key" type="password" maxlength="128" autocomplete="current-password" required aria-label="MCP access key">
+<button id="approve-button" type="submit" name="decision" value="approve">Approve access</button>
+<button class="secondary" type="submit" name="decision" value="deny" formnovalidate>Deny access</button>
+</form>
+<p class="note">Use the existing MCP access key from your Android app. The agent does not receive your key.</p>
+<p class="note">Approval grants diagnostic reading, never shell commands.</p>
+</main></body></html>`, { headers });
     }
     if (request.method !== "POST") return response(405, "GET or POST required");
     if (request.headers.get("Origin") !== env.MCP_PUBLIC_ORIGIN) return response(403, "Untrusted origin");
