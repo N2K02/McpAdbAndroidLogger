@@ -182,8 +182,13 @@ Android's catalog parity test compares all tool names and schemas. The Worker
 adds a required `device_id` to each Android tool and serves the catalog even
 with no phones online.
 
-The Android **AI Agents** page still lists and revokes grants issued by that
-phone only. It does not manage Worker OAuth grants. Before production cutover,
-provide an owner-facing way to list and revoke individual Worker grants, or
-make the local-only limitation explicit in the app and agree on the management
-workflow. Do not interpret a local revoke as removing a Worker's access token.
+The Android connection page no longer lists or revokes individual grants.
+It shows ChatGPT and Claude badges when those providers have recently made an
+authenticated MCP request. The provider is derived from the OAuth grant's
+verified callback origin, not its display name or device tunnel status.
+Badges are server-wide, expire after at most 15 minutes without another
+verified call (or earlier at token expiry), and update on phone heartbeats.
+Disconnect a client from the connector app to remove its access there.
+For an emergency Worker-wide invalidation, rotate the owner key. Existing
+legacy grants are still separate from Worker grants and can be invalidated
+by rotating the legacy phone access key.

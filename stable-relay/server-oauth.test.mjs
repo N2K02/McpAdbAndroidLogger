@@ -52,10 +52,10 @@ function fixture() {
   return { states, env, call, json, register, rpc, tool };
 }
 
-async function begin(f) {
+async function begin(f, redirectUri = callback) {
   const registered = await f.json("/oauth/register", {
     client_name: '<img src=x onerror=alert(1)>',
-    redirect_uris: [callback],
+    redirect_uris: [redirectUri],
     token_endpoint_auth_method: "none",
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
@@ -63,7 +63,7 @@ async function begin(f) {
   assert.equal(registered.status, 201);
   const client = await registered.json();
   const query = new URLSearchParams({
-    client_id: client.client_id, response_type: "code", redirect_uri: callback,
+    client_id: client.client_id, response_type: "code", redirect_uri: redirectUri,
     code_challenge: challenge, code_challenge_method: "S256", scope: "logcat:read",
     resource: origin + "/mcp", state: "connector-state",
   });
@@ -71,12 +71,12 @@ async function begin(f) {
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.doesNotMatch(html, /<img/);
-  assert.match(html, /connector\.example\.com/);
+  assert.ok(html.includes("<strong>" + new URL(redirectUri).hostname + "</strong>"));
   assert.match(page.headers.get("Content-Security-Policy"), /frame-ancestors 'none'/);
   const handle = html.match(/name="handle" value="([^"]+)"/)?.[1];
   assert.ok(handle);
   const cookie = page.headers.getSetCookie()[0].split(";")[0];
-  return { handle, cookie, clientId: client.client_id, query };
+  return { handle, cookie, clientId: client.client_id, query, redirectUri };
 }
 
 async function approve(f, pending, key, headers = {}) {
@@ -90,7 +90,7 @@ async function exchange(f, pending, code, proof = verifier, resource = origin + 
   return f.call("/oauth/token", {
     method: "POST", headers: formHeaders,
     body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: pending.clientId,
-      redirect_uri: callback, code_verifier: proof, resource }),
+      redirect_uri: pending.redirectUri, code_verifier: proof, resource }),
   });
 }
 
@@ -143,8 +143,8 @@ test("same OAuth token reaches only the named phone and is not sent to either ph
   const code = new URL(approved.headers.get("Location")).searchParams.get("code");
   const { access_token: token } = await (await exchange(f, pending, code)).json();
   const a = "a".repeat(72), b = "b".repeat(72);
-  assert.deepEqual(await (await f.register(idA, "Pixel", "pixel", a)).json(), { ok: true });
-  assert.deepEqual(await (await f.register(idB, "Huawei P80", "huawei", b)).json(), { ok: true });
+  assert.deepEqual(await (await f.register(idA, "Pixel", "pixel", a)).json(), { ok: true, auth_mode: "worker", connectors: [] });
+  assert.deepEqual(await (await f.register(idB, "Huawei P80", "huawei", b)).json(), { ok: true, auth_mode: "worker", connectors: [] });
   assert.equal(f.states.get("devices").primary, null);
   const hits = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -206,4 +206,29 @@ test("changing the owner key invalidates old access tokens and refresh grants", 
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token, client_id: pending.clientId }) });
   assert.equal(expired.status, 400);
   assert.equal((await expired.json()).error, "invalid_grant");
+});
+
+test("badges require verified connector activity and exact HTTPS callback domains", async () => {
+  const f = fixture();
+  const read = async () => (await (await f.register(idA, "Pixel", "pixel", "a".repeat(72))).json()).connectors;
+  for (const [url, expected] of [
+    ["https://chatgpt.com.example.com/connector_platform_oauth_redirect", []],
+    ["https://chatgpt.com/not-an-oauth-callback", []],
+    ["https://chatgpt.com/connector_platform_oauth_redirect", ["chatgpt"]],
+    ["https://claude.ai/api/mcp/auth_callback", ["chatgpt", "claude"]],
+  ]) {
+    const pending = await begin(f, url);
+    const approved = await approve(f, pending, ownerKey);
+    const code = new URL(approved.headers.get("Location")).searchParams.get("code");
+    const { access_token } = await (await exchange(f, pending, code)).json();
+    assert.ok(access_token);
+    const before = await read();
+    assert.ok(before.length === 0 || !before.includes(expected.at(-1)));
+    assert.equal((await f.rpc("initialize", access_token)).status, 200);
+    assert.deepEqual(await read(), expected);
+  }
+  f.states.get("connector:chatgpt").expiresAt = 1;
+  assert.deepEqual(await read(), ["claude"]);
+  f.env.MCP_OWNER_KEY = "z".repeat(43);
+  assert.deepEqual(await read(), []);
 });

@@ -23,9 +23,20 @@ export function oauthConfigured(env) {
   } catch { return false; }
 }
 
-async function keyGeneration(key) {
+export async function keyGeneration(key) {
   const bytes = new TextEncoder().encode("logger-owner-key-generation:" + key);
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function connectorForCallback(callback) {
+  try {
+    const url = new URL(callback);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+    if (["chatgpt.com", "chat.openai.com"].includes(url.hostname) &&
+        (url.pathname === "/connector_platform_oauth_redirect" || /^\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(url.pathname))) return "chatgpt";
+    if (url.hostname === "claude.ai" && url.pathname === "/api/mcp/auth_callback") return "claude";
+    return null;
+  } catch { return null; }
 }
 
 async function ownerKeyMatches(input, expected) {
@@ -78,7 +89,8 @@ async function authorize(request, env) {
     const approved = await oauth.approveConsent(request, handle, { scope: [SCOPE] });
     const grant = await oauth.completeAuthorization({
       request: approved.request, userId: "logger-owner", metadata: {},
-      scope: [SCOPE], props: { role: "logger-owner", generation: await keyGeneration(env.MCP_OWNER_KEY) },
+      scope: [SCOPE], props: { role: "logger-owner", generation: await keyGeneration(env.MCP_OWNER_KEY),
+        connector: connectorForCallback(approved.request.redirectUri) },
     });
     approved.headers.set("Location", grant.redirectTo);
     return new Response(null, { status: 302, headers: approved.headers });
@@ -141,6 +153,11 @@ export async function workerOAuth(request, env, ctx) {
         // Strip public credentials and headers at the authenticated boundary.
         return bindings.MCP_ROUTE.getByName("android-phone").fetch(new Request("https://relay.internal/server-rpc", {
           method: "POST", body: await req.arrayBuffer(),
+          headers: authCtx.props.connector ? {
+            "X-Logger-Connector": authCtx.props.connector,
+            "X-Logger-Key-Generation": authCtx.props.generation,
+            "X-Logger-Token-Expiry": String(authCtx.auth.expiresAt ?? 0),
+          } : {},
         }));
       },
     },

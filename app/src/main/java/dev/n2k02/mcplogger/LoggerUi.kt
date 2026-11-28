@@ -39,8 +39,6 @@ import dev.n2k02.updater.N2K02UpdatePage
 import dev.n2k02.updater.N2K02UpdateBadge
 import dev.n2k02.updater.N2K02UpdateBadgedIcon
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,19 +183,13 @@ private fun BridgePage(modifier: Modifier) {
     val local by MonitorState.localMcp.collectAsState()
     val tunnel by MonitorState.tunnel.collectAsState()
     var startMcpOnBoot by remember { mutableStateOf(McpBootSettings.startOnBoot(context)) }
-    val publicUrl by MonitorState.publicMcpUrl.collectAsState()
     val clientToken = BridgeClient.clientTokenState(context).collectAsState().value.orEmpty()
-    val agents by dev.n2k02.mcplogger.core.LocalMcpOAuth.connected.collectAsState()
+    val aiConnections by StableMcpRelay.connectors.collectAsState()
     var permanentUrl by remember { mutableStateOf(StableMcpRelay.savedUrl(context)) }
     var editingPermanentUrl by remember { mutableStateOf(StableMcpRelay.publicMcpUrl(context) == null) }
     // Do not put the device secret in Compose saved state bundles.
     var permanentKey by remember { mutableStateOf(StableMcpRelay.savedKey(context)) }
-    var revokeAgent by remember { mutableStateOf<dev.n2k02.mcplogger.core.LocalMcpOAuth.ConnectedClient?>(null) }
-    LaunchedEffect(clientToken, publicUrl) {
-        dev.n2k02.mcplogger.core.LocalMcpOAuth.refreshState(context)
-    }
     var hint by remember { mutableStateOf("") }
-    var resetOauth by remember { mutableStateOf(false) }
 
     fun copy(label: String, value: String, sensitive: Boolean = false) {
         if (value.isBlank()) return
@@ -219,39 +211,6 @@ private fun BridgePage(modifier: Modifier) {
         }.onFailure { hint = "Cannot start MCP service: " + it.javaClass.simpleName }
     }
 
-    val requestedRevoke = revokeAgent
-    if (requestedRevoke != null) AlertDialog(
-        onDismissRequest = { revokeAgent = null },
-        title = { Text("Revoke this agent?") },
-        text = { Text(requestedRevoke.name + " (" + requestedRevoke.domain +
-            ") · Client ID …" + requestedRevoke.id.takeLast(8) +
-            " will lose access immediately. It can only reconnect by getting your approval again.") },
-        confirmButton = {
-            TextButton(onClick = {
-                dev.n2k02.mcplogger.core.LocalMcpOAuth.revokeClient(context, requestedRevoke.id)
-                revokeAgent = null
-                hint = "Access revoked for " + requestedRevoke.name
-            }) { Text("Revoke") }
-        },
-        dismissButton = { TextButton(onClick = { revokeAgent = null }) { Text("Cancel") } },
-    )
-
-    if (resetOauth) AlertDialog(
-        onDismissRequest = { resetOauth = false },
-        title = { Text("Reset all OAuth authorizations?") },
-        text = { Text("Revokes all AI agent access tokens, clears pending approvals and repairs inaccessible OAuth state. Your public MCP URL and shared access key stay unchanged. Reconnect each agent afterward.") },
-        confirmButton = {
-            TextButton(onClick = {
-                resetOauth = false
-                runCatching {
-                    dev.n2k02.mcplogger.core.LocalMcpOAuth.resetAuthorizations(context)
-                    hint = "OAuth authorizations reset. Reconnect your AI agent."
-                }.onFailure { hint = "Could not reset OAuth state: " + it.javaClass.simpleName }
-            }) { Text("Reset OAuth") }
-        },
-        dismissButton = { TextButton(onClick = { resetOauth = false }) { Text("Cancel") } },
-    )
-
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -271,7 +230,7 @@ private fun BridgePage(modifier: Modifier) {
                 tunnel == "Public MCP connected" -> "Permanent endpoint connected"
                 else -> "Permanent endpoint: $tunnel"
             })
-        Text("One permanent URL for ChatGPT. The Android app automatically maintains the underlying tunnel after network changes and restarts.",
+        Text("One permanent URL for ChatGPT, Claude and other compatible MCP clients. The Android app automatically maintains the underlying tunnel after network changes and restarts.",
             style = MaterialTheme.typography.bodySmall)
         Text("Phone-hosted server: $local", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -339,7 +298,7 @@ private fun BridgePage(modifier: Modifier) {
                 editingPermanentUrl = true
             }) { Text("Change permanent endpoint") }
         }
-        OutlinedTextField(value = clientToken,
+        if (!aiConnections.cloudOAuth) OutlinedTextField(value = clientToken,
             onValueChange = {}, readOnly = true,
             label = { Text("MCP client access key") }, singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -388,19 +347,16 @@ private fun BridgePage(modifier: Modifier) {
         CardHeader(Icons.Rounded.Link, "Connect your AI client", Tone.BUSY, null)
         Text("One connection flow for Claude, ChatGPT and any compatible MCP agent.",
             style = MaterialTheme.typography.bodyMedium)
-        Text("1. Once the permanent endpoint shows Online, copy the single HTTPS MCP URL above.",
-            style = MaterialTheme.typography.bodySmall)
+        Text("1. Copy the permanent HTTPS MCP URL above.", style = MaterialTheme.typography.bodySmall)
         Text("2. In your AI agent's custom MCP connector, paste that URL. Select OAuth and automatic client registration (DCR) if requested. No custom headers are needed.",
             style = MaterialTheme.typography.bodySmall)
-        Text("3. The agent opens this phone-hosted authorization page. Check the requesting agent name and redirect domain before approving.",
+        Text(if (aiConnections.cloudOAuth)
+            "3. On the server sign-in page, verify the client name and callback domain, then approve with your Logger owner key."
+        else
+            "3. On the authorization page, verify the client name and callback domain, then approve with the MCP client access key shown above.",
             style = MaterialTheme.typography.bodySmall)
-        Text("4. Enter the existing MCP client access key shown above on the authorization page, then tap Approve access.",
+        Text("4. The connector receives its own access token. Disconnect it from ChatGPT or Claude when you no longer need it.",
             style = MaterialTheme.typography.bodySmall)
-        Text("5. The agent connects with its own access token. Manage or revoke its access below without affecting other agents.",
-            style = MaterialTheme.typography.bodySmall)
-        Text("The original key stays private. Each new agent repeats the same flow. It must support OAuth with dynamic client registration; some providers require other registration methods.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 runCatching {
@@ -416,48 +372,17 @@ private fun BridgePage(modifier: Modifier) {
             }) { Text("Open ChatGPT") }
         }
         HorizontalDivider()
-        Text("Authorized MCP agents", style = MaterialTheme.typography.titleSmall)
-        Text("Added dates identify registrations. Exact matching agent registrations " +
-            "are automatically cleaned up after a replacement is successfully authorized.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (agents.isEmpty()) {
-            Text("No agents connected by OAuth yet.",
-                style = MaterialTheme.typography.bodySmall)
-        } else {
-            agents.forEach { agent ->
-                Row(modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(agent.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(agent.domain, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val dateLabel = if (agent.authorizedAtMillis > 0L)
-                            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                                .format(Date(agent.authorizedAtMillis))
-                        else "Unavailable (authorized before update)"
-                        Text("Added: " + dateLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Client ID: …" + agent.id.takeLast(8),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (agent.duplicateCount > 1)
-                            Text("Matching registrations: " + agent.duplicateCount +
-                                " · revoke older entries individually",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error)
-                    }
-                    TextButton(onClick = { revokeAgent = agent }) { Text("Revoke") }
-                }
-            }
+        Text("AI connections", style = MaterialTheme.typography.titleSmall)
+        val recent = if (tunnel == "Public MCP connected") aiConnections.connected else emptySet()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if ("chatgpt" in recent) Badge { Text("ChatGPT connected") }
+            if ("claude" in recent) Badge { Text("Claude connected") }
         }
-        OutlinedButton(onClick = { resetOauth = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Reset OAuth authorizations")
-        }
-        Text("Use Reset only if OAuth approvals are stuck or storage is damaged. Existing OAuth clients must reconnect; the MCP URL and shared key remain intact.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(when {
+            !aiConnections.cloudOAuth -> "AI connection badges appear after server sign-in is enabled."
+            recent.isEmpty() -> "No recent ChatGPT or Claude connection."
+            else -> "Badges reflect recently verified connector activity."
+        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("No separate Docker gateway or continuous log upload is required. Logs stay on the phone and are returned only when an authenticated MCP tool is called.",
             style = MaterialTheme.typography.bodySmall)
         }

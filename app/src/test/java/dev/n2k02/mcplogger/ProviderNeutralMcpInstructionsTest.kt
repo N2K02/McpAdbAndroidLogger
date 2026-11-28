@@ -7,20 +7,17 @@ import java.io.File
 class ProviderNeutralMcpInstructionsTest {
     private fun read(path: String): String =
         listOf(File(path), File("../" + path)).first { it.isFile }.readText()
-    @Test fun everyAgentUsesSameFiveStepOAuthFlowInSettings() {
+    @Test fun everyAgentUsesTheSameConnectorFlowWithoutGrantControls() {
         val src = read("app/src/main/java/dev/n2k02/mcplogger/LoggerUi.kt")
             .substringAfter("private fun BridgePage(").substringBefore("private fun LogsPage(")
         assertTrue(src.contains("Connect your AI client"))
         assertTrue(src.contains("Claude, ChatGPT and any compatible MCP agent"))
-        assertTrue(src.contains("1. Once the permanent endpoint shows Online"))
-        assertTrue(src.contains("2. In your AI agent's custom MCP connector"))
-        assertTrue(src.contains("3. The agent opens this phone-hosted authorization page"))
-        assertTrue(src.contains("4. Enter the existing MCP client access key"))
-        assertTrue(src.contains("5. The agent connects with its own access token"))
-        assertTrue(src.contains("Choose OAuth / automatic") ||
-            src.contains("Select OAuth and automatic client registration"))
-        assertTrue(src.contains("Authorized MCP agents"))
-        assertTrue(src.contains("Revoke"))
+        assertTrue(src.contains("Select OAuth and automatic client registration"))
+        assertTrue(src.contains("Logger owner key"))
+        assertTrue(src.contains("ChatGPT connected"))
+        assertTrue(src.contains("Claude connected"))
+        assertFalse(src.contains("Reset OAuth authorizations"))
+        assertFalse(src.contains("revokeClient"))
         assertFalse(src.contains("Use the separate client key as Bearer authentication"))
     }
     @Test fun oauthRevokeClearsTokensCodesAndPendingApprovals() {

@@ -1,6 +1,8 @@
 package dev.n2k02.mcplogger.core
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -17,6 +19,9 @@ object StableMcpRelay {
     private const val PREFS = "mcp_logger"
     private const val ENDPOINT = "stable_relay_mcp_url"
     private const val DEVICE_KEY = "stable_relay_device_key"
+    private val connectorStatus = MutableStateFlow(McpConnectorStatus.unknown)
+    internal val connectors = connectorStatus.asStateFlow()
+    internal fun clearConnectorStatus() { connectorStatus.value = McpConnectorStatus.unknown }
 
     /** A GitHub Pages website is NOT an MCP proxy. Only a deployed Worker works. */
     internal fun validPublicUrl(raw: String): Boolean = try {
@@ -48,6 +53,7 @@ object StableMcpRelay {
         val key = deviceKey.trim()
         if (url.isEmpty() && key.isEmpty()) {
             preferences(context).edit().remove(ENDPOINT).remove(DEVICE_KEY).apply()
+            clearConnectorStatus()
             return true
         }
         if (!validPublicUrl(url) || key.length !in 32..256 ||
@@ -56,6 +62,7 @@ object StableMcpRelay {
             .putString(ENDPOINT, url)
             .putString(DEVICE_KEY, key)
             .apply()
+        clearConnectorStatus()
         return true
     }
 
@@ -85,10 +92,25 @@ object StableMcpRelay {
                 // Retain the wire field for compatibility with earlier experimental Workers.
                 .put("shared", true).toString()
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            if (connection.responseCode != 200) false
-            else JSONObject(connection.inputStream.bufferedReader().use { it.readText().take(512) })
-                .optBoolean("ok", false)
-        } catch (_: Exception) { false }
+            if (connection.responseCode != 200) {
+                clearConnectorStatus()
+                false
+            } else {
+                val registration = JSONObject(connection.inputStream.bufferedReader().use { reader ->
+                    val chars = CharArray(513)
+                    var used = 0
+                    while (used < chars.size) {
+                        val read = reader.read(chars, used, chars.size - used)
+                        if (read < 0) break
+                        used += read
+                    }
+                    require(used <= 512)
+                    String(chars, 0, used)
+                })
+                connectorStatus.value = McpConnectorStatus.from(registration)
+                registration.optBoolean("ok", false)
+            }
+        } catch (_: Exception) { clearConnectorStatus(); false }
         finally { connection.disconnect() }
     }
 }

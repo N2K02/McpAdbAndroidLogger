@@ -1,4 +1,4 @@
-import { oauthConfigured, workerOAuth } from "./server-oauth.mjs";
+import { keyGeneration, oauthConfigured, workerOAuth } from "./server-oauth.mjs";
 import androidTools from "./tools.json" with { type: "json" };
 
 /**
@@ -10,6 +10,8 @@ import androidTools from "./tools.json" with { type: "json" };
  */
 const MAX_REGISTER_BODY = 2048;
 const MAX_MCP_BODY = 131072;
+const CONNECTOR_RECENCY_MS = 15 * 60_000;
+const CONNECTORS = ["chatgpt", "claude"];
 const MAX_ROUTE_AGE_MS = 240_000; // fail closed if the Android heartbeat stops
 const NO_CACHE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -58,7 +60,9 @@ export default {
       if (!body || !validQuickTunnel(body.mcpUrl)) return error(400, "Unsupported tunnel URL");
       const route = env.MCP_ROUTE.getByName("android-phone");
       return route.fetch(new Request(workerMode ? "https://relay.internal/register-worker" : "https://relay.internal/register", {
-        method: "POST", body: JSON.stringify({ ...body, origin: body.mcpUrl }), headers: { "Content-Type": "application/json" },
+        method: "POST", body: JSON.stringify({ ...body, origin: body.mcpUrl }),
+        headers: { "Content-Type": "application/json", ...(workerMode && oauthConfigured(env)
+          ? { "X-Logger-Key-Generation": await keyGeneration(env.MCP_OWNER_KEY) } : {}) },
       }));
     }
 
@@ -142,7 +146,13 @@ export class McpRoute {
       if (!workerRegistration && !registry.primary && (!legacy || legacy.url === body.origin || !online(legacy)))
         registry.primary = body.device_id;
       await this.ctx.storage.put("devices", registry);
-      return json(workerRegistration ? { ok: true } : { ok: true, primary: registry.primary === body.device_id });
+      if (!workerRegistration) return json({ ok: true, primary: registry.primary === body.device_id });
+      const generation = request.headers.get("X-Logger-Key-Generation");
+      const active = generation ? await Promise.all(CONNECTORS.map(async connector => {
+        const record = await this.ctx.storage.get("connector:" + connector);
+        return record?.generation === generation && record?.expiresAt > now ? connector : null;
+      })) : [];
+      return json({ ok: true, auth_mode: "worker", connectors: active.filter(Boolean) });
     }
 
     // Reached only through the authenticated Worker-to-Durable-Object binding, never publicly.
@@ -195,6 +205,20 @@ export class McpRoute {
       return rpcError(null, -32600, "Invalid request");
     }
     if (!Object.hasOwn(msg, "id")) return new Response(null, { status: 202 });
+    if (["initialize", "ping", "tools/list", "tools/call"].includes(msg.method)) {
+      const connector = request.headers.get("X-Logger-Connector");
+      const generation = request.headers.get("X-Logger-Key-Generation");
+      const expiresAt = Math.min(Date.now() + CONNECTOR_RECENCY_MS,
+        Number(request.headers.get("X-Logger-Token-Expiry")) * 1000);
+      if (CONNECTORS.includes(connector) && generation && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+        const key = "connector:" + connector;
+        const prior = await this.ctx.storage.get(key);
+        // Do not rewrite the marker for every call made by an already-active connector.
+        if (prior?.generation !== generation || (prior?.expiresAt ?? 0) + 60_000 < expiresAt) {
+          await this.ctx.storage.put(key, { generation, expiresAt });
+        }
+      }
+    }
     if (msg.method === "initialize") return rpc(msg.id, {
       protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(msg.params?.protocolVersion)
         ? msg.params.protocolVersion : "2025-11-25",
