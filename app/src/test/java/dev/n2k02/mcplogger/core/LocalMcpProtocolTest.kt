@@ -14,7 +14,12 @@ class LocalMcpProtocolTest {
         val live = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":1}"""
         ))!!.getJSONObject("result").getJSONArray("tools")
-        assertTrue("Update stable-relay/tools.json when the Android catalog changes", catalog.similar(live))
+        fun normalized(value: Any?): Any? = when (value) {
+            is JSONObject -> value.keys().asSequence().associateWith { normalized(value.opt(it)) }
+            is org.json.JSONArray -> (0 until value.length()).map { normalized(value.opt(it)) }
+            else -> value
+        }
+        assertEquals("Update stable-relay/tools.json when the Android catalog changes", normalized(catalog), normalized(live))
     }
 
     @Test fun mcpHomeResetClearsOnlyCountersWhileRequestRemainsActive() {
