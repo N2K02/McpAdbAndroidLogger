@@ -33,7 +33,10 @@ function makeKV() {
 function fixture() {
   const states = new Map();
   const env = { MCP_AUTH_MODE: "worker", DEVICE_TOKEN: deviceKey, MCP_OWNER_KEY: ownerKey, MCP_PUBLIC_ORIGIN: origin };
-  const obj = new McpRoute({ blockConcurrencyWhile: async fn => fn(), storage: {
+  let serial = Promise.resolve();
+  const obj = new McpRoute({ blockConcurrencyWhile: fn => {
+    const next = serial.then(fn); serial = next.catch(() => {}); return next;
+  }, storage: {
     get: async key => structuredClone(states.get(key)),
     put: async (key, value) => { states.set(key, structuredClone(value)); },
   } }, env);
@@ -281,4 +284,23 @@ test("legacy approval retries, lockout, offline scope, issuer, and consumed fail
   const meta=await (await f.call("/.well-known/oauth-authorization-server")).json();
   assert.equal(meta.revocation_endpoint,origin+"/oauth/revoke");
   assert.deepEqual(meta.scopes_supported,["logcat:read","offline_access"]);
+});
+
+test("untrusted client IDs, simultaneous approvals and legacy offline access scope", async()=>{
+  const f=fixture(),p=await begin(f);
+  const invalid=new URLSearchParams(p.query);invalid.set("client_id","__proto__");
+  assert.equal((await f.call("/oauth/authorize?"+invalid)).status,400);
+  p.query.set("scope","logcat:read offline_access");
+  const page=await f.call("/oauth/authorize?"+p.query);
+  const ticket=(await page.text()).match(/name="ticket" value="([^"]+)"/)[1];
+  const result=await Promise.all([approve(f,{...p,handle:ticket},ownerKey),approve(f,{...p,handle:ticket},ownerKey)]);
+  assert.deepEqual(result.map(r=>r.status).sort(),[200,302]);
+  assert.match(await result.find(r=>r.status===200).text(),/Approval already submitted/);
+  const code=new URL(result.find(r=>r.status===302).headers.get("Location")).searchParams.get("code");
+  const grant=await (await exchange(f,p,code)).json();
+  assert.equal(grant.scope,"logcat:read offline_access");
+  const state=f.states.get("legacy-oauth-v1");
+  assert.equal(state.tokens[grant.access_token],undefined);
+  assert.equal(state.tokens[grant.refresh_token],undefined);
+  assert.equal(state.pending[ticket],undefined);
 });

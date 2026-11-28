@@ -24,7 +24,7 @@ export function oauthConfigured(env) {
 }
 
 export async function keyGeneration(key) {
-  const bytes = new TextEncoder().encode("logger-owner-key-generation:" + key);
+  const bytes = new TextEncoder().encode("logger-owner-legacy-v1-generation:" + key);
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -140,7 +140,7 @@ async function processState(s,request,env,now){
   if(path.startsWith("/.well-known/"))return method==="GET"?metadata(path,issuer):response(405,"GET required");
   if(path==="/oauth/consent.js")return method==="GET"?new Response(CONSENT_SCRIPT,{headers:{...SECURITY,"Content-Type":"application/javascript; charset=utf-8"}}):response(405,"GET required");
   if(path==="/oauth/authorize"&&method==="GET"){
-    const a=u.searchParams,c=s.clients[a.get("client_id")],callback=a.get("redirect_uri")??"";
+    const a=u.searchParams,id=a.get("client_id"),c=validNonce(id)?s.clients[id]:null,callback=a.get("redirect_uri")??"";
     if(!c)return failure("invalid_client");
     if(!c.redirects.includes(callback))return failure("invalid_redirect_uri");
     const scope=a.get("scope")??"",state=a.get("state")??"";
@@ -190,7 +190,7 @@ async function processState(s,request,env,now){
     return json({});
   }
   if(path!=="/oauth/token")return response(404,"Not found");
-  if(!s.clients[client])return failure("invalid_client",401,"OAuth client not registered; reconnect and use dynamic client registration");
+  if(!validNonce(client)||!s.clients[client])return failure("invalid_client",401,"OAuth client not registered; reconnect and use dynamic client registration");
   if(form.has("resource")&&form.get("resource")!==aud)return failure("invalid_target",400,"Requested token resource does not match the public MCP endpoint");
   if(count(s.tokens)>254)return failure("token_capacity_reached",429);
   if(form.get("grant_type")==="authorization_code"){
