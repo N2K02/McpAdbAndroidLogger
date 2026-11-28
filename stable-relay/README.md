@@ -104,20 +104,22 @@ Deploy the updated Worker **before** updating or connecting additional phones; t
 Worker overwrites the sole route. Update the existing authorization phone first.
 Use the same Worker URL and registration secret on all phones you own. The first
 identity-aware registration pins the OAuth authority on an empty relay; an existing
-legacy route is adopted if its tunnel matches. If the legacy route has expired
-and its hostname changed, enable **Primary authorization phone** on the original
-phone and reconnect. A pinned primary cannot be replaced by another heartbeat.
+legacy route is adopted if its tunnel matches, or automatically by the first
+upgraded phone after the old lease expires. Update the original phone first to
+preserve its OAuth authority. A pinned primary cannot be replaced by another heartbeat.
 
-On each additional phone, enable **Allow shared MCP diagnostics** explicitly.
-This grants all agents authorized on the primary phone read-only access to that
-phone; disabling it revokes delegated access locally immediately. Each installation
-has a random persistent ID and a separate delegated-read key; clearing app data
-creates a new identity. Device name is read from Android settings with model
-fallback and optional alias. All diagnostic requests remain on demand.
+Additional phones enroll automatically when configured with the same Worker URL
+and registration secret; no sharing switch, alias or primary selection is needed.
+This grants all agents authorized on the primary phone read-only access to every
+enrolled phone. Stop the phone's MCP server or remove its Worker configuration
+to stop access. Each installation has a random persistent ID and a separate
+delegated-read key; clearing app data creates a new identity. Device name comes
+from Android's system settings with model fallback. Rename the phone in Android
+settings if desired; the next heartbeat updates the name. Diagnostics remain on demand.
 
 Refresh the connector's catalog. Call `list_devices` and pass its `device_id`
 to any existing diagnostic tool. Without an ID, the request always targets the
-pinned primary. If a selected device is offline or opted out, the request fails
+pinned primary. If a selected device is offline or unavailable, the request fails
 rather than switching devices. The primary must be online for authentication;
 its existing OAuth clients and keys remain unchanged. Keep the registration
 secret private and use this deployment only for a single trusted owner group.

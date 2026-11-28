@@ -81,7 +81,7 @@ const identity = r => ({ device_id: r.device_id, device_name: r.device_name,
   manufacturer: r.manufacturer, model: r.model, android_version: r.android_version,
   connection_status: online(r) ? "online" : "offline", last_seen: r.lastSeen });
 const listTool = {
-  name: "list_devices", description: "List the primary phone and phones that explicitly enabled shared diagnostics, including offline devices. Use device_id in subsequent calls.",
+  name: "list_devices", description: "List automatically enrolled phones, including offline devices. Use device_id in subsequent calls.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   securitySchemes: [{ type: "oauth2", scopes: ["logcat:read"] }],
 };
@@ -103,8 +103,9 @@ export class McpRoute {
         await this.ctx.storage.put("origin", { url: body.origin, expiresAt: Date.now() + MAX_ROUTE_AGE_MS });
         return json({ ok: true });
       }
-      if (!DEVICE_ID.test(body.device_id) || !RELAY_KEY.test(body.relay_key) ||
-          typeof body.shared !== "boolean") return error(400, "Invalid device identity");
+      if (typeof body.device_id !== "string" || !DEVICE_ID.test(body.device_id) ||
+          typeof body.relay_key !== "string" || !RELAY_KEY.test(body.relay_key) ||
+          (body.shared !== undefined && typeof body.shared !== "boolean")) return error(400, "Invalid device identity");
       const old = registry.entries[body.device_id];
       if (old && old.relayKey !== body.relay_key) return error(403, "Device identity conflict");
       if (!old && Object.keys(registry.entries).length >= 32) return error(409, "Device registry full");
@@ -112,10 +113,12 @@ export class McpRoute {
       registry.entries[body.device_id] = { device_id: body.device_id,
         device_name: safeText(body.device_name) || safeText(body.model) || "Android phone",
         manufacturer: safeText(body.manufacturer), model: safeText(body.model),
-        android_version: safeText(body.android_version), shared: body.shared, relayKey: body.relay_key,
+        android_version: safeText(body.android_version), shared: body.shared !== false, relayKey: body.relay_key,
         url: body.origin, lastSeen: now, expiresAt: now + MAX_ROUTE_AGE_MS };
-      if (!registry.primary && (!legacy || legacy.url === body.origin ||
-          (!online(legacy) && body.claim_primary === true))) registry.primary = body.device_id;
+      // Adopt the existing live legacy tunnel, or the first upgraded phone
+      // after the legacy lease expires. Once pinned, never elect a replacement.
+      if (!registry.primary && (!legacy || legacy.url === body.origin || !online(legacy)))
+        registry.primary = body.device_id;
       await this.ctx.storage.put("devices", registry);
       return json({ ok: true, primary: registry.primary === body.device_id });
     }

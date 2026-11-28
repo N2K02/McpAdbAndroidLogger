@@ -6,11 +6,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class McpDeviceIdentityTest {
-    @Test fun resolvesAliasSystemNameThenModel() {
-        assertEquals("My Pixel", McpDeviceIdentity.name(" My Pixel ", "Pixel", "Model"))
-        assertEquals("Pixel", McpDeviceIdentity.name("", "Pixel", "Model"))
-        assertEquals("Model", McpDeviceIdentity.name("", "", "Model"))
-        assertEquals("Android phone", McpDeviceIdentity.name("", "", ""))
+    @Test fun resolvesSystemNameThenModelAutomatically() {
+        assertEquals("My Pixel", McpDeviceIdentity.name(" My Pixel ", "Model"))
+        assertEquals("Pixel", McpDeviceIdentity.name("Pixel", "Model"))
+        assertEquals("Model", McpDeviceIdentity.name("", "Model"))
+        assertEquals("Android phone", McpDeviceIdentity.name("", ""))
         assertEquals("ab", McpDeviceIdentity.clean("a\nb"))
         assertEquals(80, McpDeviceIdentity.clean("x".repeat(100)).length)
     }

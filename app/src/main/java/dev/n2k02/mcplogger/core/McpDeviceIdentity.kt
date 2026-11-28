@@ -19,24 +19,19 @@ internal object McpDeviceIdentity {
     fun relayKey(c: Context) = persistent(c, "relay_key") {
         UUID.randomUUID().toString() + UUID.randomUUID().toString()
     }
-    fun alias(c: Context) = prefs(c).getString("alias", "").orEmpty()
-    fun setAlias(c: Context, name: String) { prefs(c).edit().putString("alias", clean(name)).apply() }
-    fun shared(c: Context) = prefs(c).getBoolean("shared", false)
-    fun setShared(c: Context, enabled: Boolean) { prefs(c).edit().putBoolean("shared", enabled).apply() }
-    fun claimPrimary(c: Context) = prefs(c).getBoolean("claim_primary", false)
-    fun setClaimPrimary(c: Context, enabled: Boolean) { prefs(c).edit().putBoolean("claim_primary", enabled).apply() }
     internal fun clean(value: String) = value.filterNot { it.isISOControl() }.trim().take(80)
-    internal fun name(alias: String, system: String, model: String): String =
-        listOf(alias, system, model).map(::clean).firstOrNull { it.isNotBlank() } ?: "Android phone"
+    internal fun name(system: String, model: String): String =
+        listOf(system, model).map(::clean).firstOrNull { it.isNotBlank() } ?: "Android phone"
     fun details(c: Context): JSONObject {
         val system = runCatching { Settings.Global.getString(c.contentResolver, "device_name").orEmpty() }.getOrDefault("")
         return JSONObject().put("device_id", id(c))
-            .put("device_name", name(alias(c), system, Build.MODEL))
+            .put("device_name", name(system, Build.MODEL))
             .put("manufacturer", clean(Build.MANUFACTURER))
             .put("model", clean(Build.MODEL))
             .put("android_version", clean(Build.VERSION.RELEASE))
     }
     fun acceptsRelay(c: Context, token: String): Boolean =
-        shared(c) && token.length == 72 && MessageDigest.isEqual(
+        // Configuring the trusted Worker is the enrollment action; no extra opt-in.
+        StableMcpRelay.publicMcpUrl(c) != null && token.length == 72 && MessageDigest.isEqual(
             token.toByteArray(Charsets.UTF_8), relayKey(c).toByteArray(Charsets.UTF_8))
 }

@@ -98,7 +98,7 @@ function multiFixture() {
   const store = new Map();
   const route = new McpRoute({ storage: { get: async k => store.get(k), put: async (k,v) => store.set(k,v) } });
   const env = { DEVICE_TOKEN: "x".repeat(64), MCP_ROUTE: { getByName: () => route } };
-  const register = (id, host, key, shared = true) => relay.fetch(new Request("https://stable.workers.dev/register", {
+  const register = (id, host, key, shared = undefined) => relay.fetch(new Request("https://stable.workers.dev/register", {
     method:"POST", headers:{ Authorization:"Bearer " + env.DEVICE_TOKEN },
     body:JSON.stringify({ device_id:id, device_name:"Same model", relay_key:key, shared, mcpUrl:"https://"+host+".trycloudflare.com/mcp" })
   }),env);
@@ -147,4 +147,27 @@ test("primary auth gates device discovery and delegation; never falls back", asy
   assert.match((await (await f.call("get_cpu_usage",{device_id:idB})).json()).error.message,/not authorized/);
   f.store.get("devices").entries[idA].expiresAt=0;
   assert.equal((await f.call("get_cpu_usage",{device_id:idB})).status,503);
+});
+
+test("automatic enrollment needs no shared flag or manual primary claim", async () => {
+  const f = multiFixture();
+  f.store.set("origin", { url:"https://legacy.trycloudflare.com/mcp", expiresAt:Date.now()-1 });
+  assert.equal((await f.register(idA,"new-primary",keyA)).status,200);
+  assert.equal((await f.register(idB,"second",keyB)).status,200);
+  const registry=f.store.get("devices");
+  assert.equal(registry.primary,idA);
+  assert.equal(registry.entries[idA].shared,true);
+  assert.equal(registry.entries[idB].shared,true);
+  registry.entries[idA].expiresAt=0;
+  await f.register(idB,"second-reconnected",keyB);
+  assert.equal(f.store.get("devices").primary,idA);
+});
+test("automatic upgrade preserves a different active legacy route", async () => {
+  const f = multiFixture();
+  f.store.set("origin", { url:"https://legacy.trycloudflare.com/mcp", expiresAt:Date.now()+60000 });
+  await f.register(idB,"second",keyB);
+  assert.equal(f.store.get("devices").primary,null);
+  await f.register(idA,"legacy",keyA);
+  assert.equal(f.store.get("devices").primary,idA);
+  assert.equal(f.store.get("devices").entries[idB].shared,true);
 });

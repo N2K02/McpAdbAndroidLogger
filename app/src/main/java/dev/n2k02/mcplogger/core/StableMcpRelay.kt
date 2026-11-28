@@ -82,8 +82,8 @@ object StableMcpRelay {
             connection.setRequestProperty("Authorization", "Bearer " + savedKey(context))
             val payload = McpDeviceIdentity.details(context).put("mcpUrl", quickUrl)
                 .put("relay_key", McpDeviceIdentity.relayKey(context))
-                .put("shared", McpDeviceIdentity.shared(context))
-                .put("claim_primary", McpDeviceIdentity.claimPrimary(context)).toString()
+                // Retain the wire field for compatibility with earlier experimental Workers.
+                .put("shared", true).toString()
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             if (connection.responseCode != 200) false
             else JSONObject(connection.inputStream.bufferedReader().use { it.readText().take(512) })
