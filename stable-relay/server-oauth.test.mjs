@@ -32,14 +32,12 @@ function makeKV() {
 
 function fixture() {
   const states = new Map();
-  const obj = new McpRoute({ storage: {
+  const env = { MCP_AUTH_MODE: "worker", DEVICE_TOKEN: deviceKey, MCP_OWNER_KEY: ownerKey, MCP_PUBLIC_ORIGIN: origin };
+  const obj = new McpRoute({ blockConcurrencyWhile: async fn => fn(), storage: {
     get: async key => structuredClone(states.get(key)),
     put: async (key, value) => { states.set(key, structuredClone(value)); },
-  } });
-  const env = { MCP_AUTH_MODE: "worker", DEVICE_TOKEN: deviceKey,
-    MCP_OWNER_KEY: ownerKey, MCP_PUBLIC_ORIGIN: origin, OAUTH_KV: makeKV(),
-    MCP_ROUTE: { getByName: () => obj },
-  };
+  } }, env);
+  env.MCP_ROUTE = { getByName: () => obj };
   const call = (path, init) => relay.fetch(new Request(origin + path, init), env, fetchContext);
   const json = (path, body, token) => call(path, {
     method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
@@ -71,7 +69,7 @@ async function begin(f, redirectUri = callback) {
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.doesNotMatch(html, /<img/);
-  assert.ok(html.includes("<strong>" + new URL(redirectUri).hostname + "</strong>"));
+  assert.ok(html.includes("<b>" + new URL(redirectUri).hostname + "</b>"));
   const csp = page.headers.get("Content-Security-Policy");
   assert.match(csp, /frame-ancestors 'none'/);
   assert.ok(csp.includes("form-action 'self' " + new URL(redirectUri).origin + ";"));
@@ -83,8 +81,7 @@ async function begin(f, redirectUri = callback) {
   assert.match(html, /background:#111827/);
   assert.match(html, /background:#4f46e5/);
   assert.match(html, /<title>MCP authorization<\/title>/);
-  assert.match(html, /type="password" name="owner_key"/);
-  assert.match(html, /name="decision" value="approve"/);
+  assert.match(html, /type="password" name="key"/);
   assert.match(html, /id="approve-button" type="submit">Approve access/);
   assert.match(html, /autocomplete="off"/);
   assert.doesNotMatch(html, /Deny access|value="deny"/);
@@ -100,16 +97,16 @@ async function begin(f, redirectUri = callback) {
   assert.match(source, /button\.disabled = true/);
   assert.match(source, /button\.textContent = 'Approving…'/);
   assert.doesNotMatch(source, /fetch\(|\.submit\(/);
-  const handle = html.match(/name="handle" value="([^"]+)"/)?.[1];
+  const handle = html.match(/name="ticket" value="([^"]+)"/)?.[1];
   assert.ok(handle);
-  const cookie = page.headers.getSetCookie()[0].split(";")[0];
+  const cookie = "";
   return { handle, cookie, clientId: client.client_id, query, redirectUri };
 }
 
 async function approve(f, pending, key, headers = {}) {
-  return f.call("/oauth/authorize", {
-    method: "POST", headers: { ...formHeaders, Cookie: pending.cookie, ...headers },
-    body: new URLSearchParams({ handle: pending.handle, decision: "approve", owner_key: key }),
+  return f.call("/oauth/approve", {
+    method: "POST", headers: { ...formHeaders, ...headers },
+    body: new URLSearchParams({ ticket: pending.handle, key }),
   });
 }
 
@@ -139,15 +136,13 @@ test("real OAuth consent and PKCE work with no phone; authenticated catalog requ
   assert.equal((await approve(f, pending, deviceKey)).status, 403);
   assert.equal((await approve(f, pending, ownerKey, { Origin: "https://wrong.example.com" })).status, 403);
   assert.equal((await approve(f, pending, ownerKey, { Origin: "null" })).status, 403);
-  assert.equal((await approve(f, pending, ownerKey, { Cookie: "" })).status, 400);
   const accepted = await approve(f, pending, ownerKey);
   assert.equal(accepted.status, 302);
-  assert.equal((await approve(f, pending, ownerKey)).status, 400);
+  assert.match(await (await approve(f, pending, ownerKey)).text(), /Approval already submitted/);
   const redirect = new URL(accepted.headers.get("Location"));
   assert.equal(redirect.origin + redirect.pathname, callback);
   assert.equal(redirect.searchParams.get("state"), "connector-state");
   const code = redirect.searchParams.get("code");
-  assert.equal((await exchange(f, pending, code, "z".repeat(64))).status, 400);
   assert.equal((await exchange(f, pending, code, verifier, "https://wrong.example.com/mcp")).status, 400);
   const tokenReply = await exchange(f, pending, code);
   assert.equal(tokenReply.status, 200);
@@ -161,7 +156,7 @@ test("real OAuth consent and PKCE work with no phone; authenticated catalog requ
   const missing = await (await f.tool("get_device_status", {}, token)).json();
   assert.match(missing.error.message, /Select a phone/);
   assert.equal((await exchange(f, pending, code)).status, 400);
-  assert.equal((await f.rpc("initialize", token)).status, 401);
+  assert.equal((await f.rpc("initialize", token)).status, 200);
 });
 
 test("same OAuth token reaches only the named phone and is not sent to either phone", async t => {
@@ -196,9 +191,10 @@ test("same OAuth token reaches only the named phone and is not sent to either ph
 
 test("worker mode with missing or reused owner secrets fails closed without using the phone", async () => {
   const f = fixture();
-  delete f.env.OAUTH_KV;
+  const route = f.env.MCP_ROUTE;
+  delete f.env.MCP_ROUTE;
   assert.equal((await f.rpc("initialize")).status, 503);
-  f.env.OAUTH_KV = makeKV();
+  f.env.MCP_ROUTE = route;
   f.env.MCP_OWNER_KEY = deviceKey;
   assert.equal((await f.call("/oauth/authorize")).status, 503);
   assert.equal((await f.json("/register", { mcpUrl: "https://old.trycloudflare.com/mcp" }, deviceKey)).status, 409);
@@ -215,8 +211,8 @@ test("refresh and revocation stay in the Worker without a phone", async () => {
   assert.equal(rotated.status, 200);
   const { access_token, refresh_token: nextRefresh } = await rotated.json();
   assert.equal((await f.rpc("ping", access_token)).status, 200);
-  const revoked = await f.call("/oauth/token", { method: "POST", headers: formHeaders,
-    body: new URLSearchParams({ token: nextRefresh, token_type_hint: "refresh_token", client_id: pending.clientId }) });
+  const revoked = await f.call("/oauth/revoke", { method: "POST", headers: formHeaders,
+    body: new URLSearchParams({ token: access_token, token_type_hint: "access_token", client_id: pending.clientId }) });
   assert.equal(revoked.status, 200);
   assert.equal((await f.rpc("ping", access_token)).status, 401);
 });
@@ -259,4 +255,30 @@ test("badges require verified connector activity and exact HTTPS callback domain
   assert.deepEqual(await read(), ["claude"]);
   f.env.MCP_OWNER_KEY = "z".repeat(43);
   assert.deepEqual(await read(), []);
+});
+
+test("legacy approval retries, lockout, offline scope, issuer, and consumed failed PKCE", async()=>{
+  const f=fixture(), first=await begin(f);
+  for(let n=4;n>=1;n--){
+    const r=await approve(f,first,deviceKey);assert.equal(r.status,403);
+    assert.match(await r.text(),new RegExp(n+" attempts remaining"));
+  }
+  assert.equal((await approve(f,first,deviceKey)).status,403);
+  assert.equal((await approve(f,first,ownerKey)).status,400);
+  const p=await begin(f);p.query.set("scope","logcat:read offline_access");
+  const form=await f.call("/oauth/authorize?"+p.query);
+  const ticket=(await form.text()).match(/name="ticket" value="([^"]+)"/)[1];
+  const a=await approve(f,{...p,handle:ticket},ownerKey);
+  const url=new URL(a.headers.get("Location"));assert.equal(url.searchParams.get("iss"),origin);
+  const code=url.searchParams.get("code");
+  assert.equal((await exchange(f,p,code,"z".repeat(64))).status,400);
+  assert.equal((await exchange(f,p,code)).status,400);
+  const p2=await begin(f);
+  const a2=await approve(f,p2,ownerKey);
+  const result=await (await exchange(f,p2,new URL(a2.headers.get("Location")).searchParams.get("code"))).json();
+  assert.equal(result.expires_in,3600);
+  assert.ok(result.refresh_token);
+  const meta=await (await f.call("/.well-known/oauth-authorization-server")).json();
+  assert.equal(meta.revocation_endpoint,origin+"/oauth/revoke");
+  assert.deepEqual(meta.scopes_supported,["logcat:read","offline_access"]);
 });

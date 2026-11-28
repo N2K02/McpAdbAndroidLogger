@@ -1,4 +1,4 @@
-import { keyGeneration, oauthConfigured, workerOAuth } from "./server-oauth.mjs";
+import { keyGeneration, oauthConfigured, workerOAuth, oauthState } from "./server-oauth.mjs";
 import androidTools from "./tools.json" with { type: "json" };
 
 /**
@@ -112,10 +112,13 @@ const listTool = {
 
 /** One pinned OAuth authority and separate expiring routes; no diagnostic storage. */
 export class McpRoute {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx, env) { this.ctx = ctx; this.env = env; }
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (this.env?.MCP_AUTH_MODE === "worker" && url.origin === this.env.MCP_PUBLIC_ORIGIN) {
+      return this.ctx.blockConcurrencyWhile(() => oauthState(request, this.env, this.ctx.storage));
+    }
     const workerRegistration = url.pathname === "/register-worker";
     if ((url.pathname === "/register" || workerRegistration) && request.method === "POST") {
       // Only the parent Worker calls this private method after token validation.

@@ -122,7 +122,7 @@ phone's private relay credential. Diagnostics only run on the selected phone.
 
 ### Production activation (same URL for both APK channels)
 
-The production KV namespace and `MCP_PUBLIC_ORIGIN` are defined in
+The production KV namespace is retained for rollback; OAuth state now uses a dedicated instance of the existing MCP_ROUTE Durable Object for atomic legacy-compatible token and ticket storage. The `MCP_PUBLIC_ORIGIN` are defined in
 `wrangler.toml`. Keep `DEVICE_TOKEN` unchanged. In the production Worker's
 runtime settings, add a distinct secret named `MCP_OWNER_KEY`. Reuse the original
 phone's existing MCP client access key: copy it from MCP connection → AI
@@ -138,7 +138,7 @@ Only after that secret exists, set the runtime text variable
 preserves this runtime activation flag across subsequent builds. Check
 `/health` for `auth: worker`, reconnect existing AI clients using the same
 MCP URL, and enter the original phone's existing access key on the server's authorization page.
-Legacy phone-issued tokens do not carry over. Verify device discovery and
+Legacy phone-issued tokens and tokens from the previous Worker OAuth library do not carry over. Verify device discovery and
 explicit device routing with the updated APK. The server OAuth flow must work
 even when all phones are offline.
 
