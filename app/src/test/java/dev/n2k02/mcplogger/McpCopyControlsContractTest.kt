@@ -28,7 +28,9 @@ class McpCopyControlsContractTest {
         assertTrue(ui.contains("enabled = !stableUrl.isNullOrBlank()"))
         assertTrue(ui.contains("val stableUrl = StableMcpRelay.publicMcpUrl(context)"))
         assertTrue(ui.contains("copy(\"Permanent MCP URL\", stableUrl.orEmpty())"))
-        assertTrue(ui.contains("readOnly = !editingPermanentUrl"))
+        assertTrue(ui.contains("readOnly = true"))
+        assertTrue(ui.contains("Copy device ID"))
+        assertTrue(ui.contains("if (showSetup)"))
         assertFalse(ui.contains("BridgeClient.saveClientToken(context, it)"))
     }
 }
