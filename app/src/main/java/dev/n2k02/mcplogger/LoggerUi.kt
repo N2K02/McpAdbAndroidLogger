@@ -184,6 +184,9 @@ private fun BridgePage(modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val local by MonitorState.localMcp.collectAsState()
     val tunnel by MonitorState.tunnel.collectAsState()
+    var deviceAlias by remember { mutableStateOf(dev.n2k02.mcplogger.core.McpDeviceIdentity.alias(context)) }
+    var sharedDevice by remember { mutableStateOf(dev.n2k02.mcplogger.core.McpDeviceIdentity.shared(context)) }
+    var claimPrimary by remember { mutableStateOf(dev.n2k02.mcplogger.core.McpDeviceIdentity.claimPrimary(context)) }
     var startMcpOnBoot by remember { mutableStateOf(McpBootSettings.startOnBoot(context)) }
     val publicUrl by MonitorState.publicMcpUrl.collectAsState()
     val clientToken = BridgeClient.clientTokenState(context).collectAsState().value.orEmpty()
@@ -275,6 +278,37 @@ private fun BridgePage(modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall)
         Text("Phone-hosted server: $local", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val identity = dev.n2k02.mcplogger.core.McpDeviceIdentity.details(context)
+        Text("Phone: " + identity.optString("device_name"), style = MaterialTheme.typography.titleMedium)
+        Text("Device ID: " + identity.optString("device_id"), style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(value = deviceAlias, onValueChange = { deviceAlias = it.take(80) },
+            label = { Text("Phone alias (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        TextButton(onClick = {
+            dev.n2k02.mcplogger.core.McpDeviceIdentity.setAlias(context, deviceAlias)
+            sendAction(LogMonitorService.TUNNEL_RESTART)
+        }) { Text("Save phone alias") }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Allow shared MCP diagnostics")
+                Text("Allow agents authorized on the primary phone to read this phone.", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = sharedDevice, onCheckedChange = {
+                sharedDevice = it
+                dev.n2k02.mcplogger.core.McpDeviceIdentity.setShared(context, it)
+                sendAction(LogMonitorService.TUNNEL_RESTART)
+            })
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Primary authorization phone")
+                Text("Only needed to claim an expired legacy route; cannot replace a pinned primary.", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = claimPrimary, onCheckedChange = {
+                claimPrimary = it
+                dev.n2k02.mcplogger.core.McpDeviceIdentity.setClaimPrimary(context, it)
+                sendAction(LogMonitorService.TUNNEL_RESTART)
+            })
+        }
         HorizontalDivider()
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {

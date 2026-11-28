@@ -96,3 +96,31 @@ Some clients require OAuth configurations this app does not support (for example
 ## Developer regression check
 
 Run `node --test stable-relay/worker.test.mjs` to test the Worker registration/authentication, route TTL and request filtering. These are source tests, not a live phone/Cloudflare integration test.
+
+
+## Multiple phones (experimental)
+
+Deploy the updated Worker **before** updating or connecting additional phones; the old
+Worker overwrites the sole route. Update the existing authorization phone first.
+Use the same Worker URL and registration secret on all phones you own. The first
+identity-aware registration pins the OAuth authority on an empty relay; an existing
+legacy route is adopted if its tunnel matches. If the legacy route has expired
+and its hostname changed, enable **Primary authorization phone** on the original
+phone and reconnect. A pinned primary cannot be replaced by another heartbeat.
+
+On each additional phone, enable **Allow shared MCP diagnostics** explicitly.
+This grants all agents authorized on the primary phone read-only access to that
+phone; disabling it revokes delegated access locally immediately. Each installation
+has a random persistent ID and a separate delegated-read key; clearing app data
+creates a new identity. Device name is read from Android settings with model
+fallback and optional alias. All diagnostic requests remain on demand.
+
+Refresh the connector's catalog. Call `list_devices` and pass its `device_id`
+to any existing diagnostic tool. Without an ID, the request always targets the
+pinned primary. If a selected device is offline or opted out, the request fails
+rather than switching devices. The primary must be online for authentication;
+its existing OAuth clients and keys remain unchanged. Keep the registration
+secret private and use this deployment only for a single trusted owner group.
+The Worker stores device metadata, expiring tunnel URLs and per-device delegated
+read keys in its private Durable Object, never logs or client OAuth tokens.
+No names or device list are exposed before primary authentication.

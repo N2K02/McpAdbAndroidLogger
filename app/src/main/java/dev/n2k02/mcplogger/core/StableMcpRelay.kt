@@ -9,8 +9,8 @@ import java.net.URL
 /**
  * Optional stable Cloudflare Workers facade for the embedded Quick Tunnel.
  *
- * Workers only stores the current random trycloudflare.com hostname, never
- * Logcat or OAuth credentials. User-supplied DEVICE_TOKEN stays app-private.
+ * Workers stores per-installation tunnel routes and dedicated relay keys, never
+ * Logcat or phone OAuth credentials. User-supplied DEVICE_TOKEN stays app-private.
  * Registration happens only after cloudflared confirms its edge connection.
  */
 object StableMcpRelay {
@@ -80,7 +80,10 @@ object StableMcpRelay {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Authorization", "Bearer " + savedKey(context))
-            val payload = JSONObject().put("mcpUrl", quickUrl).toString()
+            val payload = McpDeviceIdentity.details(context).put("mcpUrl", quickUrl)
+                .put("relay_key", McpDeviceIdentity.relayKey(context))
+                .put("shared", McpDeviceIdentity.shared(context))
+                .put("claim_primary", McpDeviceIdentity.claimPrimary(context)).toString()
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             if (connection.responseCode != 200) false
             else JSONObject(connection.inputStream.bufferedReader().use { it.readText().take(512) })

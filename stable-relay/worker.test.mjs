@@ -90,3 +90,61 @@ test("Cloudflare Workers preview config isolates Durable Object storage", () => 
   assert.equal((config.match(/class_name = "McpRoute"/g) || []).length, 2);
   assert.doesNotMatch(config, /DEVICE_TOKEN\s*=/);
 });
+
+const idA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const idB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const keyA = "a".repeat(72), keyB = "b".repeat(72);
+function multiFixture() {
+  const store = new Map();
+  const route = new McpRoute({ storage: { get: async k => store.get(k), put: async (k,v) => store.set(k,v) } });
+  const env = { DEVICE_TOKEN: "x".repeat(64), MCP_ROUTE: { getByName: () => route } };
+  const register = (id, host, key, shared = true) => relay.fetch(new Request("https://stable.workers.dev/register", {
+    method:"POST", headers:{ Authorization:"Bearer " + env.DEVICE_TOKEN },
+    body:JSON.stringify({ device_id:id, device_name:"Same model", relay_key:key, shared, mcpUrl:"https://"+host+".trycloudflare.com/mcp" })
+  }),env);
+  const call = (name,args={},token="primary-token") => relay.fetch(new Request("https://stable.workers.dev/mcp",{
+    method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+    body:JSON.stringify({jsonrpc:"2.0",id:7,method:"tools/call",params:{name,arguments:args}})
+  }),env);
+  return {store,register,call};
+}
+test("multiple identical phones cannot replace the pinned primary or each other", async () => {
+  const f = multiFixture();
+  assert.equal((await f.register(idA,"one",keyA)).status,200);
+  assert.equal((await f.register(idB,"two",keyB)).status,200);
+  assert.equal((await f.register(idA,"evil",keyB)).status,403);
+  assert.equal((await f.register(idB,"two-new",keyB)).status,200);
+  const d=f.store.get("devices");
+  assert.equal(d.primary,idA);
+  assert.equal(d.entries[idA].url,"https://one.trycloudflare.com/mcp");
+  assert.equal(d.entries[idB].url,"https://two-new.trycloudflare.com/mcp");
+});
+test("primary auth gates device discovery and delegation; never falls back", async t => {
+  const f = multiFixture();
+  await f.register(idA,"one",keyA);
+  await f.register(idB,"two",keyB);
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (url,opts)=>{
+    const host=new URL(url).hostname, auth=opts.headers.get("Authorization");
+    const req=JSON.parse(typeof opts.body==="string"?opts.body:new TextDecoder().decode(opts.body));
+    calls.push({host,auth,method:req.method});
+    if(host.startsWith("one") && auth!=="Bearer primary-token") return new Response("Unauthorized",{status:401});
+    if(host.startsWith("two") && auth!=="Bearer "+keyB) return new Response("Unauthorized",{status:401});
+    return Response.json({jsonrpc:"2.0",id:req.id,result:req.method==="ping"?{}:{content:[{type:"text",text:"{}"}]}});
+  });
+  assert.equal((await f.call("list_devices",{},"bad")).status,401);
+  assert.equal(calls.length,1);
+  const list=JSON.parse((await (await f.call("list_devices")).json()).result.content[0].text);
+  assert.equal(list.devices.length,2);
+  assert.ok(!JSON.stringify(list).includes(keyB));
+  assert.equal((await f.call("get_cpu_usage",{device_id:idB})).status,200);
+  assert.deepEqual(calls.at(-1),{host:"two.trycloudflare.com",auth:"Bearer "+keyB,method:"tools/call"});
+  f.store.get("devices").entries[idB].expiresAt=0;
+  const n=calls.length;
+  assert.match((await (await f.call("get_cpu_usage",{device_id:idB})).json()).error.message,/offline/);
+  assert.equal(calls.length,n+1);
+  await f.register(idB,"two",keyB,false);
+  assert.match((await (await f.call("get_cpu_usage",{device_id:idB})).json()).error.message,/not authorized/);
+  f.store.get("devices").entries[idA].expiresAt=0;
+  assert.equal((await f.call("get_cpu_usage",{device_id:idB})).status,503);
+});
