@@ -95,7 +95,7 @@ Some clients require OAuth configurations this app does not support (for example
 
 ## Developer regression check
 
-Run `node --test stable-relay/worker.test.mjs` to test the Worker registration/authentication, route TTL and request filtering. These are source tests, not a live phone/Cloudflare integration test.
+Run `cd stable-relay && npm ci && npm test` to test Worker OAuth, registration, routing, and request filtering. These are source tests, not a live phone/Cloudflare integration test.
 
 
 ## Multiple phones (experimental)
@@ -126,3 +126,64 @@ secret private and use this deployment only for a single trusted owner group.
 The Worker stores device metadata, expiring tunnel URLs and per-device delegated
 read keys in its private Durable Object, never logs or client OAuth tokens.
 No names or device list are exposed before primary authentication.
+
+## Worker-hosted OAuth (opt-in)
+
+This mode signs MCP clients in at the same HTTPS Worker address, even when
+every phone is offline. It does **not** introduce a primary phone. Every
+phone uses the same Worker URL and existing `DEVICE_TOKEN` to enroll. A
+connector uses a separate owner sign-in key and receives its own scoped OAuth
+tokens. The Worker never forwards those tokens to a phone; it uses that
+phone's private relay credential. Diagnostics only run on the selected phone.
+
+### Preview first; keep production unchanged until verified
+
+1. Create a dedicated Workers KV namespace for OAuth, separate for preview
+   and production. Bind it as `OAUTH_KV`. The namespace stores OAuth clients,
+   grants and token state, never phone logs. For a Git preview, the binding
+   belongs under `[[previews.kv_namespaces]]` in Wrangler configuration;
+   production uses `[[kv_namespaces]]`. Set `binding = "OAUTH_KV"` and the
+   corresponding namespace `id`. Do not reuse production KV in preview.
+2. Set the preview's `MCP_PUBLIC_ORIGIN` to its exact HTTPS origin (no
+   trailing slash or `/mcp`), and set `MCP_AUTH_MODE=worker`. On hosted
+   Previews put variables under `[previews.vars]` or configure the specific
+   Preview, not the production Worker. Do not use production phones or keys
+   for an isolated preview.
+3. Provision `DEVICE_TOKEN` and `MCP_OWNER_KEY` as distinct runtime secrets.
+   Generate the owner key from at least 32 cryptographically random bytes,
+   encoded as unpadded base64url (43 characters or more). Store it in a
+   password manager. Never put it in the APK, Wrangler file or chat. For a
+   named Preview use `npx wrangler preview secret put NAME --name PREVIEW`
+   and enter the value at the prompt.
+4. Test a fresh OAuth connection with both test phones stopped. The public
+   protected-resource metadata and connector sign-in should work. Approve
+   only a client and callback host you recognize. Start the test phones,
+   call `list_devices`, then run `get_device_status` for each explicit
+   `device_id`. Stop one and try its ID after the lease expires; that
+   request must fail, and the other phone must still work.
+5. For production, keep the current `/mcp` URL, `DEVICE_TOKEN`, and
+   `MCP_ROUTE` binding. Only enable worker mode after the preview passes
+   and both live phones are on builds that register their device ID and
+   relay key. Reconnect existing clients once; phone-issued OAuth grants
+   are not migrated or accepted in worker mode.
+
+Missing cloud OAuth configuration in explicit worker mode fails closed; it
+does not fall back to phone sign-in. Leaving `MCP_AUTH_MODE` unset keeps
+the current phone-hosted mode. Roll back during a planned migration by
+restoring the previous Worker configuration and OAuth mode, not by deleting
+the Durable Object. In worker mode `/health` checks the server, not the
+phones. The client can use the OAuth revocation endpoint; rotating
+`MCP_OWNER_KEY` forces all existing Worker OAuth clients to reconnect.
+Apply request rate limits to the public registration and approval endpoints
+if exposing this deployment beyond its intended single-owner use.
+
+Maintain [tools.json](tools.json) in sync with Android's protocol catalog.
+Android's catalog parity test compares all tool names and schemas. The Worker
+adds a required `device_id` to each Android tool and serves the catalog even
+with no phones online.
+
+The Android **AI Agents** page still lists and revokes grants issued by that
+phone only. It does not manage Worker OAuth grants. Before production cutover,
+provide an owner-facing way to list and revoke individual Worker grants, or
+make the local-only limitation explicit in the app and agree on the management
+workflow. Do not interpret a local revoke as removing a Worker's access token.

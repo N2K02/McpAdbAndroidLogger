@@ -22,6 +22,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: stable-relay/package-lock.json
       - name: Validate worker routing and access control
-        run: node --test stable-relay/worker.test.mjs
+        working-directory: stable-relay
+        run: npm ci && npm test

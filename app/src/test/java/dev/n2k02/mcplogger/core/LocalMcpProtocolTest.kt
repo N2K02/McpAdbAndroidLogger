@@ -5,6 +5,18 @@ import org.junit.Test
 import org.json.JSONObject
 
 class LocalMcpProtocolTest {
+    @Test fun cloudWorkerCatalogMatchesAndroidSchema() {
+        val fixture = listOf(
+            java.io.File("stable-relay/tools.json"),
+            java.io.File("../stable-relay/tools.json"),
+        ).first { it.isFile }
+        val catalog = org.json.JSONArray(fixture.readText())
+        val live = LocalMcpProtocol.execute(JSONObject(
+            """{"jsonrpc":"2.0","method":"tools/list","id":1}"""
+        ))!!.getJSONObject("result").getJSONArray("tools")
+        assertTrue("Update stable-relay/tools.json when the Android catalog changes", catalog.similar(live))
+    }
+
     @Test fun mcpHomeResetClearsOnlyCountersWhileRequestRemainsActive() {
         val originalReads = MonitorState.mcpReadCount.value
         val originalLastRead = MonitorState.mcpLastReadAt.value

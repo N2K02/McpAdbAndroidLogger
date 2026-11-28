@@ -1,7 +1,10 @@
+import { oauthConfigured, workerOAuth } from "./server-oauth.mjs";
+import androidTools from "./tools.json" with { type: "json" };
+
 /**
  * Stable HTTPS facade for the Android app's changing Cloudflare Quick Tunnel.
  * Stores per-device tunnel routes and dedicated delegated-read keys, not OAuth
- * credentials or Logcat. The pinned primary phone remains the OAuth authority.
+ * credentials or Logcat. Worker OAuth is opt-in; the legacy mode is kept for migration.
  *
  * Configure DEVICE_TOKEN as a Wrangler secret; never commit it to Git.
  */
@@ -31,8 +34,10 @@ const error = (code, message) => new Response(message, {
 });
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const pathname = new URL(request.url).pathname;
+    const workerMode = env.MCP_AUTH_MODE === "worker";
+    if (env.MCP_AUTH_MODE && !workerMode && env.MCP_AUTH_MODE !== "legacy") return error(503, "Unknown authentication mode");
     if (!env.DEVICE_TOKEN || env.DEVICE_TOKEN.length < 32) {
       return error(503, "Stable relay is not provisioned");
     }
@@ -52,7 +57,7 @@ export default {
       try { body = JSON.parse(raw); } catch { return error(400, "Invalid JSON"); }
       if (!body || !validQuickTunnel(body.mcpUrl)) return error(400, "Unsupported tunnel URL");
       const route = env.MCP_ROUTE.getByName("android-phone");
-      return route.fetch(new Request("https://relay.internal/register", {
+      return route.fetch(new Request(workerMode ? "https://relay.internal/register-worker" : "https://relay.internal/register", {
         method: "POST", body: JSON.stringify({ ...body, origin: body.mcpUrl }), headers: { "Content-Type": "application/json" },
       }));
     }
@@ -62,8 +67,16 @@ export default {
     if (Number(request.headers.get("Content-Length") || 0) > MAX_MCP_BODY) {
       return error(413, "Request too large");
     }
-    const route = env.MCP_ROUTE.getByName("android-phone");
-    return route.fetch(request);
+    if (workerMode) {
+      if (pathname === "/health") {
+        if (request.method !== "GET") return error(405, "GET required");
+        return oauthConfigured(env)
+          ? json({ service: "mcp-adb-logger", status: "ok", auth: "worker" })
+          : error(503, "Worker OAuth is not provisioned");
+      }
+      return workerOAuth(request, env, ctx);
+    }
+    return env.MCP_ROUTE.getByName("android-phone").fetch(request);
   },
 };
 
@@ -75,8 +88,15 @@ const json = (value, status = 200) => new Response(JSON.stringify(value), {
 });
 const rpc = (id, result) => json({ jsonrpc: "2.0", id, result });
 const toolResult = value => ({ content: [{ type: "text", text: JSON.stringify(value) }], isError: false });
-const toolError = (id, message) => json({ jsonrpc: "2.0", id, error: { code: -32602, message } });
+const rpcError = (id, code, message) => json({ jsonrpc: "2.0", id, error: { code, message } });
+const toolError = (id, message) => rpcError(id, -32602, message);
 const safeText = value => typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 80) : "";
+const targetedTools = androidTools.map(tool => ({
+  ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties,
+    device_id: { type: "string", description: "Required exact phone ID from list_devices. Match the phone named by the user; do not guess or fall back." },
+  }, required: [...(tool.inputSchema.required ?? []), "device_id"] },
+}));
+const targetedNames = new Set(targetedTools.map(tool => tool.name));
 const identity = r => ({ device_id: r.device_id, device_name: r.device_name,
   manufacturer: r.manufacturer, model: r.model, android_version: r.android_version,
   connection_status: online(r) ? "online" : "offline", last_seen: r.lastSeen });
@@ -92,13 +112,15 @@ export class McpRoute {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === "/register" && request.method === "POST") {
+    const workerRegistration = url.pathname === "/register-worker";
+    if ((url.pathname === "/register" || workerRegistration) && request.method === "POST") {
       // Only the parent Worker calls this private method after token validation.
       const body = await request.json();
       if (!validQuickTunnel(body.origin)) return error(400, "Unsupported tunnel");
       const registry = await this.ctx.storage.get("devices") || { primary: null, entries: {} };
-      const legacy = await this.ctx.storage.get("origin");
+      const legacy = workerRegistration ? null : await this.ctx.storage.get("origin");
       if (body.device_id === undefined) {
+        if (workerRegistration) return error(409, "Upgrade Android Logger for device registration");
         if (registry.primary) return error(409, "Upgrade this phone before registering");
         await this.ctx.storage.put("origin", { url: body.origin, expiresAt: Date.now() + MAX_ROUTE_AGE_MS });
         return json({ ok: true });
@@ -117,12 +139,14 @@ export class McpRoute {
         url: body.origin, lastSeen: now, expiresAt: now + MAX_ROUTE_AGE_MS };
       // Adopt the existing live legacy tunnel, or the first upgraded phone
       // after the legacy lease expires. Once pinned, never elect a replacement.
-      if (!registry.primary && (!legacy || legacy.url === body.origin || !online(legacy)))
+      if (!workerRegistration && !registry.primary && (!legacy || legacy.url === body.origin || !online(legacy)))
         registry.primary = body.device_id;
       await this.ctx.storage.put("devices", registry);
-      return json({ ok: true, primary: registry.primary === body.device_id });
+      return json(workerRegistration ? { ok: true } : { ok: true, primary: registry.primary === body.device_id });
     }
 
+    // Reached only through the authenticated Worker-to-Durable-Object binding, never publicly.
+    if (url.pathname === "/server-rpc" && request.method === "POST") return this.serverRpc(request);
     if (!allowedMcpPath(url.pathname)) return error(404, "Not found");
     const registry = await this.ctx.storage.get("devices") || { primary: null, entries: {} };
     const primary = registry.primary ? registry.entries[registry.primary] : await this.ctx.storage.get("origin");
@@ -158,6 +182,49 @@ export class McpRoute {
     }
     const reply = await this.proxy(request, primary, body);
     return this.decorate(reply, msg, primary);
+  }
+
+  async serverRpc(request) {
+    const body = await request.arrayBuffer();
+    if (body.byteLength > MAX_MCP_BODY) return error(413, "Request too large");
+    let msg;
+    try { msg = JSON.parse(new TextDecoder().decode(body)); }
+    catch { return rpcError(null, -32700, "Parse error"); }
+    if (msg?.jsonrpc !== "2.0" || typeof msg.method !== "string" ||
+        (Object.hasOwn(msg, "id") && !(typeof msg.id === "string" || Number.isFinite(msg.id)))) {
+      return rpcError(null, -32600, "Invalid request");
+    }
+    if (!Object.hasOwn(msg, "id")) return new Response(null, { status: 202 });
+    if (msg.method === "initialize") return rpc(msg.id, {
+      protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(msg.params?.protocolVersion)
+        ? msg.params.protocolVersion : "2025-11-25",
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: "MCP ADB Android Logger", version: "worker-oauth-1" },
+    });
+    if (msg.method === "ping") return rpc(msg.id, {});
+    if (msg.method === "tools/list") return rpc(msg.id, { tools: [listTool, ...targetedTools] });
+    if (msg.method !== "tools/call") return rpcError(msg.id, -32601, "Method not found");
+
+    const registry = await this.ctx.storage.get("devices") || { entries: {} };
+    if (msg.params?.name === "list_devices") return rpc(msg.id, toolResult({
+      devices: Object.values(registry.entries).filter(r => r.shared).map(identity),
+    }));
+    if (!targetedNames.has(msg.params?.name)) return toolError(msg.id, "Unknown diagnostic tool");
+    const selected = msg.params?.arguments?.device_id;
+    if (typeof selected !== "string" || !DEVICE_ID.test(selected)) {
+      return toolError(msg.id, "Select a phone from list_devices and supply its exact device_id");
+    }
+    const target = registry.entries[selected];
+    if (!target || !target.shared) return toolError(msg.id, "Device not available or not authorized for shared diagnostics");
+    if (!online(target)) return toolError(msg.id, "Selected device offline; no fallback");
+
+    const upstream = new Request("https://relay.internal/mcp", { method: "POST", headers: {
+      "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+    } });
+    const result = await this.proxy(upstream, target, body, target.relayKey);
+    // A phone's upstream error must not trigger a new public OAuth flow or redirect.
+    if (result.status !== 200) return toolError(msg.id, "Selected device diagnostic unavailable; no fallback");
+    return this.decorate(result, msg, target);
   }
 
   async decorate(reply, msg, device) {
