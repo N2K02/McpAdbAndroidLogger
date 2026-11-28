@@ -58,6 +58,10 @@ async function authorize(request, env) {
       const headers = consent.headers;
       for (const [key, value] of Object.entries(SECURITY)) headers.set(key, value);
       headers.set("Content-Type", "text/html; charset=utf-8");
+      // Match the legacy Android consent page: no-referrer can cause Chrome
+      // to send Origin: null even for a same-origin form POST. Keep only
+      // the origin, never the OAuth query string, and retain strict POST checks.
+      headers.set("Referrer-Policy", "strict-origin");
       // The same registered callback must be allowed for the browser's form redirect.
       // Inline styling is permitted only by a per-response nonce; scripts stay blocked.
       const callback = new URL(auth.redirectUri);
@@ -82,7 +86,6 @@ input,button{font:inherit;padding:12px;border-radius:8px;width:100%;margin-top:1
 input{background:#1f2937;color:#f9fafb;border:1px solid #6b7280;min-width:0}
 input:focus-visible,button:focus-visible{outline:2px solid #a5b4fc;outline-offset:3px}
 button{background:#4f46e5;color:white;border:0;font-weight:600;cursor:pointer}
-button.secondary{background:transparent;border:1px solid #6b7280;color:#e5e7eb}
 .note{color:#9ca3af;font-size:.875rem;margin-top:18px}
 @media(max-width:480px){body{margin:0 auto;padding:24px}}
 </style></head><body><main>
@@ -96,7 +99,6 @@ button.secondary{background:transparent;border:1px solid #6b7280;color:#e5e7eb}
 <label class="label" for="access-key">MCP access key</label>
 <input id="access-key" name="owner_key" type="password" maxlength="128" autocomplete="current-password" required aria-label="MCP access key">
 <button id="approve-button" type="submit" name="decision" value="approve">Approve access</button>
-<button class="secondary" type="submit" name="decision" value="deny" formnovalidate>Deny access</button>
 </form>
 <p class="note">Use the existing MCP access key from your Android app. The agent does not receive your key.</p>
 <p class="note">Approval grants diagnostic reading, never shell commands.</p>

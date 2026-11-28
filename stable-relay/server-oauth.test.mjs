@@ -84,7 +84,8 @@ async function begin(f, redirectUri = callback) {
   assert.match(html, /McpAdbAndroidLogger/);
   assert.match(html, /name="owner_key" type="password"/);
   assert.match(html, /value="approve">Approve access/);
-  assert.match(html, /value="deny" formnovalidate>Deny access/);
+  assert.doesNotMatch(html, /Deny access|value="deny"/);
+  assert.equal(page.headers.get("Referrer-Policy"), "strict-origin");
   assert.match(html, /never shell commands/);
   assert.doesNotMatch(html, /<script/);
   const handle = html.match(/name="handle" value="([^"]+)"/)?.[1];
@@ -125,6 +126,7 @@ test("real OAuth consent and PKCE work with no phone; authenticated catalog requ
   assert.notEqual((await f.call("/oauth/authorize?" + noPkce)).status, 200);
   assert.equal((await approve(f, pending, deviceKey)).status, 403);
   assert.equal((await approve(f, pending, ownerKey, { Origin: "https://wrong.example.com" })).status, 403);
+  assert.equal((await approve(f, pending, ownerKey, { Origin: "null" })).status, 403);
   assert.equal((await approve(f, pending, ownerKey, { Cookie: "" })).status, 400);
   const accepted = await approve(f, pending, ownerKey);
   assert.equal(accepted.status, 302);
