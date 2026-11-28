@@ -315,10 +315,11 @@ private fun BridgePage(modifier: Modifier) {
                 if (showSetup) {
                     Text("Copy the MCP URL and add it to your AI client's custom connector using OAuth and automatic registration (DCR). Verify the client and callback domain before approving.",
                         style = MaterialTheme.typography.bodySmall)
-                    Text(if (aiConnections.cloudOAuth) "Sign in with your Logger owner key."
-                        else "Approve using the MCP client access key below.",
+                    Text(if (aiConnections.cloudOAuth)
+                        "Sign in with the original phone's existing MCP client access key, configured as the Logger owner key on the server. Other phones retain their own local keys."
+                        else "Approve using the MCP client access key below. This key can also be reused for server sign-in.",
                         style = MaterialTheme.typography.bodySmall)
-                    if (!aiConnections.cloudOAuth) OutlinedTextField(value = clientToken,
+                    OutlinedTextField(value = clientToken,
                         onValueChange = {}, readOnly = true, label = { Text("MCP client access key") },
                         modifier = Modifier.fillMaxWidth(), singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), trailingIcon = {

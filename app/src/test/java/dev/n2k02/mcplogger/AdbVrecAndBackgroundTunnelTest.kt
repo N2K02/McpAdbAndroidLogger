@@ -47,7 +47,7 @@ class AdbVrecAndBackgroundTunnelTest {
         val ui = read(src + "LoggerUi.kt").substringAfter("private fun BridgePage(")
         assertTrue(ui.contains("Start MCP on boot"))
         assertTrue(ui.contains("McpBootSettings.startOnBoot(context)"))
-        assertTrue(ui.contains("McpBootSettings.setStartOnBoot(context, enabled)"))
+        assertTrue(ui.contains("McpBootSettings.setStartOnBoot(context, it)"))
         val boot = read(src + "core/BootReceiver.kt")
         assertTrue(boot.contains("McpBootSettings.shouldStartOnBoot"))
         assertTrue(boot.contains("McpBootSettings.startOnBoot(context)"))

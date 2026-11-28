@@ -124,15 +124,20 @@ phone's private relay credential. Diagnostics only run on the selected phone.
 
 The production KV namespace and `MCP_PUBLIC_ORIGIN` are defined in
 `wrangler.toml`. Keep `DEVICE_TOKEN` unchanged. In the production Worker's
-runtime settings, add a distinct secret named `MCP_OWNER_KEY`, generated from
-at least 32 cryptographically random bytes (unpadded base64url, 43+ characters).
-Keep it in a password manager; do not put it in the APK or repository.
+runtime settings, add a distinct secret named `MCP_OWNER_KEY`. Reuse the original
+phone's existing MCP client access key: copy it from MCP connection → AI
+connections → Connection help. Its randomly generated 64-character hex value
+already meets the server's format requirement. Do not rotate it or reuse
+`DEVICE_TOKEN`. The key remains in the phone's private app storage; additional
+phones keep their own local keys, not separate server owner keys. Paste the
+original key directly into the Cloudflare runtime secret setting. Never put
+its value in the APK, repository, logs, or chat.
 
 Only after that secret exists, set the runtime text variable
 `MCP_AUTH_MODE` to `worker` and deploy. The Wrangler `keep_vars` setting
 preserves this runtime activation flag across subsequent builds. Check
 `/health` for `auth: worker`, reconnect existing AI clients using the same
-MCP URL, and enter the owner sign-in key on the server's authorization page.
+MCP URL, and enter the original phone's existing access key on the server's authorization page.
 Legacy phone-issued tokens do not carry over. Verify device discovery and
 explicit device routing with the updated APK. The server OAuth flow must work
 even when all phones are offline.

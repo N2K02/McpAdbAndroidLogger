@@ -21,6 +21,8 @@ class McpCopyControlsContractTest {
         assertTrue(ui.contains("copy(\"MCP client access key\", clientToken, sensitive = true)"))
         assertTrue(ui.contains("ClipDescription.EXTRA_IS_SENSITIVE"))
         assertTrue(ui.contains("PasswordVisualTransformation()"))
+        assertFalse(ui.contains("if (!aiConnections.cloudOAuth) OutlinedTextField(value = clientToken"))
+        assertTrue(ui.contains("original phone's existing MCP client access key"))
     }
 
     @Test fun configuredServerUrlIsCopyableEvenWithoutAPhoneConnection() {
