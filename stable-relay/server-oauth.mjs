@@ -68,7 +68,7 @@ const scopeList = s => s.trim().split(/\s+/).filter(Boolean);
 const validScopes = s => { const a=scopeList(s); return !a.length ||
   (a.includes(SCOPE)&&new Set(a).size===a.length&&a.every(x=>[SCOPE,OFFLINE].includes(x))); };
 export function validRedirect(s) {
-  if(typeof s!=="string" || !/^(https|http):\/\/[^/?#]+\/[^?#]*$/.test(s))return false;
+  if(typeof s!=="string" || s.length>2048 || !/^(https|http):\/\/[^/?#]+\/[^?#]*$/.test(s))return false;
   try {
     const u=new URL(s);
     if(u.username||u.password||u.search||u.hash||!u.hostname||!/^[-A-Za-z0-9.\[\]:]+$/.test(u.hostname))return false;
@@ -156,6 +156,9 @@ async function processState(s,request,env,now){
     if(!obj||!Array.isArray(obj.redirect_uris)||obj.redirect_uris.length<1||obj.redirect_uris.length>5||(obj.token_endpoint_auth_method??"none")!=="none")return failure("invalid_client_metadata");
     const redirects=obj.redirect_uris;
     if(!redirects.every(validRedirect)||new Set(redirects).size!==redirects.length)return failure("invalid_redirect_uri");
+    // Abandoned registrations must not permanently exhaust the public DCR registry.
+    const referenced = new Set([...Object.values(s.pending),...Object.values(s.codes),...Object.values(s.tokens)].map(r=>r.client));
+    for(const [id,c] of Object.entries(s.clients))if(!referenced.has(id)&&now-c.registered_at>REFRESH)delete s.clients[id];
     if(count(s.clients)>=80)return failure("registration_capacity_reached",429);
     const id=nonce(),name=(typeof obj.client_name==="string"?obj.client_name.slice(0,80):"").trim()||"MCP agent";
     s.clients[id]={name,domain:new URL(redirects[0]).hostname,redirects,registered_at:now};

@@ -177,7 +177,7 @@ test("same OAuth token reaches only the named phone and is not sent to either ph
     hits.push([url.hostname, options.headers.get("Authorization")]);
     const msg = JSON.parse(new TextDecoder().decode(options.body));
     assert.equal(msg.params.arguments.device_id, url.hostname.startsWith("pixel") ? idA : idB);
-    return Response.json({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "{}" }] } });
+    return Response.json({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify({device_id: msg.params.arguments.device_id}) }] } });
   });
   for (const [id, device] of [[idA, "Pixel"], [idB, "Huawei P80"]]) {
     const result = await (await f.tool("get_device_status", { device_id: id }, token)).json();
@@ -303,4 +303,32 @@ test("untrusted client IDs, simultaneous approvals and legacy offline access sco
   assert.equal(state.tokens[grant.access_token],undefined);
   assert.equal(state.tokens[grant.refresh_token],undefined);
   assert.equal(state.pending[ticket],undefined);
+});
+
+test("discovery checks real reachability and rejects misattributed log responses", async t=>{
+  const f=fixture(),p=await begin(f),a=await approve(f,p,ownerKey);
+  const {access_token: token}=await (await exchange(f,p,new URL(a.headers.get("Location")).searchParams.get("code"))).json();
+  await f.register(idA,"Pixel","pixel","a".repeat(72));
+  await f.register(idB,"Huawei","huawei","b".repeat(72));
+  let mode="offline";
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    const req=JSON.parse(options.body);
+    if(url.hostname.startsWith("huawei")&&mode==="offline")return new Response("unavailable",{status:503});
+    const id=url.hostname.startsWith("pixel")?idA:idB;
+    return Response.json({jsonrpc:"2.0",id:req.id,result:{content:[{type:"text",text:JSON.stringify({
+      device_id: mode==="wrong"?idB:id,on_demand_health_ready:true,data:[{message:"test log"}]
+    })}],isError:false}});
+  });
+  const get=async(name,args={})=>await (await f.tool(name,args,token)).json();
+  let list=JSON.parse((await get("list_devices")).result.content[0].text).devices;
+  assert.equal(list.find(d=>d.device_id===idA).connection_verified,true);
+  assert.equal(list.find(d=>d.device_id===idB).connection_status,"unreachable");
+  assert.match((await get("get_live_logs",{device_id:idB})).error.message,/no fallback/);
+  mode="online";
+  list=JSON.parse((await get("list_devices")).result.content[0].text).devices;
+  assert.ok(list.every(d=>d.connection_verified));
+  const log=JSON.parse((await get("get_live_logs",{device_id:idA})).result.content[0].text);
+  assert.equal(log.device_id,idA);assert.equal(log.device_name,"Pixel");assert.equal(log.data[0].message,"test log");
+  mode="wrong";
+  assert.match((await get("get_live_logs",{device_id:idA})).error.message,/identity/);
 });

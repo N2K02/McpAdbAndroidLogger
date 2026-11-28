@@ -105,7 +105,7 @@ const identity = r => ({ device_id: r.device_id, device_name: r.device_name,
   manufacturer: r.manufacturer, model: r.model, android_version: r.android_version,
   connection_status: online(r) ? "online" : "offline", last_seen: r.lastSeen });
 const listTool = {
-  name: "list_devices", description: "List automatically enrolled phones, including offline devices. Use device_id in subsequent calls.",
+  name: "list_devices", description: "First call this tool to discover phones and verify live connectivity. Select an online phone by its exact device_id before reading logs. Offline or unreachable phones must not be substituted.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   securitySchemes: [{ type: "oauth2", scopes: ["logcat:read"] }],
 };
@@ -233,9 +233,25 @@ export class McpRoute {
     if (msg.method !== "tools/call") return rpcError(msg.id, -32601, "Method not found");
 
     const registry = await this.ctx.storage.get("devices") || { entries: {} };
-    if (msg.params?.name === "list_devices") return rpc(msg.id, toolResult({
-      devices: Object.values(registry.entries).filter(r => r.shared).map(identity),
-    }));
+    if (msg.params?.name === "list_devices") {
+      const devices = Object.values(registry.entries).filter(r => r.shared);
+      const results = [];
+      // Bounded concurrent probes: do not report a stale heartbeat as a live phone.
+      for (let offset = 0; offset < devices.length; offset += 6) {
+        results.push(...await Promise.all(devices.slice(offset, offset + 6).map(async device => {
+          const data = identity(device);
+          if (!online(device)) return { ...data, connection_verified: false };
+          const probe = { jsonrpc: "2.0", id: "device-probe", method: "tools/call",
+            params: { name: "get_device_status", arguments: { device_id: device.device_id } } };
+          const status = await this.phoneRpc(device, probe, 3500);
+          if (!status || status.result.isError) return { ...data, connection_status: "unreachable", connection_verified: false };
+          const payload = JSON.parse(status.result.content[0].text);
+          return { ...data, connection_verified: true,
+            diagnostics_ready: payload.on_demand_health_ready === true };
+        })));
+      }
+      return rpc(msg.id, toolResult({ devices: results }));
+    }
     if (!targetedNames.has(msg.params?.name)) return toolError(msg.id, "Unknown diagnostic tool");
     const selected = msg.params?.arguments?.device_id;
     if (typeof selected !== "string" || !DEVICE_ID.test(selected)) {
@@ -245,13 +261,29 @@ export class McpRoute {
     if (!target || !target.shared) return toolError(msg.id, "Device not available or not authorized for shared diagnostics");
     if (!online(target)) return toolError(msg.id, "Selected device offline; no fallback");
 
+    const result = await this.phoneRpc(target, msg);
+    if (!result) return toolError(msg.id, "Selected device diagnostic unavailable or identity could not be verified; no fallback");
+    return this.decorate(json(result), msg, target);
+  }
+
+  async phoneRpc(target, msg, timeoutMs = 65000) {
     const upstream = new Request("https://relay.internal/mcp", { method: "POST", headers: {
       "Content-Type": "application/json", Accept: "application/json, text/event-stream",
     } });
-    const result = await this.proxy(upstream, target, body, target.relayKey);
-    // A phone's upstream error must not trigger a new public OAuth flow or redirect.
-    if (result.status !== 200) return toolError(msg.id, "Selected device diagnostic unavailable; no fallback");
-    return this.decorate(result, msg, target);
+    try {
+      const response = await this.proxy(upstream, target, JSON.stringify(msg), target.relayKey, timeoutMs);
+      if (response.status !== 200) return null;
+      const reply = await response.json();
+      if (reply?.jsonrpc !== "2.0" || reply.id !== msg.id || !Array.isArray(reply.result?.content)) return null;
+      const item = reply.result.content[0];
+      if (item?.type !== "text" || typeof item.text !== "string") return null;
+      const payload = JSON.parse(item.text);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+          payload.device_id !== target.device_id) return null;
+      // Preserve the diagnostic output and error status, but bind its attribution to the verified route.
+      item.text = JSON.stringify({ ...payload, ...identity(target), connection_verified: true });
+      return reply;
+    } catch { return null; }
   }
 
   async decorate(reply, msg, device) {
@@ -278,7 +310,7 @@ export class McpRoute {
     return json(data);
   }
 
-  async proxy(request, route, suppliedBody, delegatedKey) {
+  async proxy(request, route, suppliedBody, delegatedKey, timeoutMs = 65000) {
     const url = new URL(request.url);
     const target = new URL(route.url);
     target.pathname = url.pathname;
@@ -297,7 +329,7 @@ export class McpRoute {
       if (body?.byteLength > MAX_MCP_BODY) return error(413, "Request too large");
       const upstream = await fetch(target, {
         method: request.method, headers, body, redirect: "manual",
-        signal: AbortSignal.timeout(65000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const outgoing = new Headers(upstream.headers);
       for (const key of ["set-cookie", "transfer-encoding", "content-length", "connection"])
