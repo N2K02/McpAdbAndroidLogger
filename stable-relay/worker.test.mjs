@@ -171,3 +171,14 @@ test("automatic upgrade preserves a different active legacy route", async () => 
   assert.equal(f.store.get("devices").primary,idA);
   assert.equal(f.store.get("devices").entries[idB].shared,true);
 });
+
+
+test("production OAuth storage and origin survive Git deployments", () => {
+  const config = readFileSync(new URL("./wrangler.toml", import.meta.url), "utf8");
+  assert.match(config, /^keep_vars = true$/m);
+  assert.match(config, /^\[\[kv_namespaces\]\]$/m);
+  assert.match(config, /^binding = "OAUTH_KV"$/m);
+  assert.match(config, /^MCP_PUBLIC_ORIGIN = "https:\/\/[^"\/]+\.workers\.dev"$/m);
+  assert.doesNotMatch(config, /^MCP_OWNER_KEY\s*=/m);
+  assert.doesNotMatch(config, /^MCP_AUTH_MODE\s*=/m);
+});

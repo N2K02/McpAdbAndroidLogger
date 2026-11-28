@@ -2,8 +2,18 @@ name = "mcpadbandroidlogger"
 main = "worker.mjs"
 compatibility_date = "2026-10-15"
 workers_dev = true
+# Preserve runtime activation variables set in the dashboard across Git deployments.
+keep_vars = true
 
-# Explicit Worker Previews; production and experimental branches stay isolated.
+# Optional isolated previews; experimental APKs use the production Worker.
+[vars]
+MCP_PUBLIC_ORIGIN = "https://mcpadbandroidlogger.naresh-k-khelawon.workers.dev"
+# MCP_AUTH_MODE is set in runtime settings after MCP_OWNER_KEY is provisioned.
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "84b5c3c13b904e938db6a3e0b1d6b0de"
+
 [previews]
 
 [[durable_objects.bindings]]
