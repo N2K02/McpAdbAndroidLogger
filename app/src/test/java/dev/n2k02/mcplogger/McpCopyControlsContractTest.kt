@@ -23,10 +23,11 @@ class McpCopyControlsContractTest {
         assertTrue(ui.contains("PasswordVisualTransformation()"))
     }
 
-    @Test fun publicUrlIsOnlyCopyableWhenConnected() {
+    @Test fun configuredServerUrlIsCopyableEvenWithoutAPhoneConnection() {
         val ui = source()
         assertTrue(ui.contains("enabled = !stableUrl.isNullOrBlank()"))
-        assertTrue(ui.contains("MonitorState.publicMcpUrl.collectAsState()"))
+        assertTrue(ui.contains("val stableUrl = StableMcpRelay.publicMcpUrl(context)"))
+        assertTrue(ui.contains("copy(\"Permanent MCP URL\", stableUrl.orEmpty())"))
         assertTrue(ui.contains("readOnly = !editingPermanentUrl"))
         assertFalse(ui.contains("BridgeClient.saveClientToken(context, it)"))
     }
