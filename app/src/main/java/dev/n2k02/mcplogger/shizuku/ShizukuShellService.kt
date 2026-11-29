@@ -8,7 +8,18 @@ import java.util.concurrent.TimeUnit
 
 /** Code executes inside the authorized Shizuku user-service process (shell UID 2000). */
 class ShizukuShellService : Binder() {
+    private val lifecycle = ShizukuShellLifecycle<java.lang.Process> { it.destroyForcibly() }
+
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        if (code == TRANSACTION_DESTROY) {
+            // Shizuku unbind(remove=true) calls this reserved transaction.
+            check(Process.myUid() == Process.SHELL_UID && Binder.getCallingUid() == Process.SHELL_UID) {
+                "Unauthorized user service shutdown"
+            }
+            lifecycle.destroy()
+            reply?.writeNoException()
+            kotlin.system.exitProcess(0)
+        }
         if (code != TRANSACTION_EXEC) return super.onTransact(code, data, reply, flags)
         data.enforceInterface(DESCRIPTOR)
         check(Process.myUid() == Process.SHELL_UID) { "Non-shell Shizuku user service" }
@@ -22,8 +33,10 @@ class ShizukuShellService : Binder() {
     }
 
     private fun execute(command: String, timeout: Long): String {
-        val process = ProcessBuilder("/system/bin/sh", "-c", command)
-            .redirectErrorStream(true).start()
+        val process = lifecycle.start {
+            ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true).start()
+        }
+        try {
         process.outputStream.close()
         val bytes = ByteArrayOutputStream()
         val drain = Thread {
@@ -48,13 +61,16 @@ class ShizukuShellService : Binder() {
             drain.join(1_000L)
             return synchronized(bytes) { bytes.toString(Charsets.UTF_8.name()) }
         } finally {
-            process.destroyForcibly()
             drain.interrupt()
+        }
+        } finally {
+            lifecycle.finish(process)
         }
     }
 
     companion object {
         const val DESCRIPTOR = "dev.n2k02.mcplogger.shizuku.ShizukuShellService"
+        const val TRANSACTION_DESTROY = 16777115
         const val TRANSACTION_EXEC = FIRST_CALL_TRANSACTION + 1
         const val MAX_COMMAND_CHARS = 16384
         const val MAX_OUTPUT_BYTES = 4 * 1024 * 1024
