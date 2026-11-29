@@ -39,8 +39,6 @@ import dev.n2k02.updater.N2K02UpdatePage
 import dev.n2k02.updater.N2K02UpdateBadge
 import dev.n2k02.updater.N2K02UpdateBadgedIcon
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -181,23 +179,41 @@ private fun HomePage(modifier: Modifier, onLogs: () -> Unit,
 @Composable
 private fun BridgePage(modifier: Modifier) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val local by MonitorState.localMcp.collectAsState()
     val tunnel by MonitorState.tunnel.collectAsState()
-    var startMcpOnBoot by remember { mutableStateOf(McpBootSettings.startOnBoot(context)) }
     val publicUrl by MonitorState.publicMcpUrl.collectAsState()
+    var startMcpOnBoot by remember { mutableStateOf(McpBootSettings.startOnBoot(context)) }
     val clientToken = BridgeClient.clientTokenState(context).collectAsState().value.orEmpty()
-    val agents by dev.n2k02.mcplogger.core.LocalMcpOAuth.connected.collectAsState()
+    val aiConnections by StableMcpRelay.connectors.collectAsState()
+    val legacyClients by dev.n2k02.mcplogger.core.LocalMcpOAuth.connected.collectAsState()
     var permanentUrl by remember { mutableStateOf(StableMcpRelay.savedUrl(context)) }
     var editingPermanentUrl by remember { mutableStateOf(StableMcpRelay.publicMcpUrl(context) == null) }
-    // Do not put the device secret in Compose saved state bundles.
+    var showSetup by remember { mutableStateOf(false) }
+    // Do not save secrets in a Compose state bundle.
     var permanentKey by remember { mutableStateOf(StableMcpRelay.savedKey(context)) }
-    var revokeAgent by remember { mutableStateOf<dev.n2k02.mcplogger.core.LocalMcpOAuth.ConnectedClient?>(null) }
-    LaunchedEffect(clientToken, publicUrl) {
-        dev.n2k02.mcplogger.core.LocalMcpOAuth.refreshState(context)
-    }
     var hint by remember { mutableStateOf("") }
-    var resetOauth by remember { mutableStateOf(false) }
+    LaunchedEffect(publicUrl, clientToken, aiConnections.cloudOAuth) {
+        if (!aiConnections.cloudOAuth) {
+            while (true) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    dev.n2k02.mcplogger.core.LocalMcpOAuth.refreshState(context)
+                }
+                kotlinx.coroutines.delay(30_000)
+            }
+        }
+    }
+    val stableUrl = StableMcpRelay.publicMcpUrl(context)
+    val serverRunning = local == "Local server running"
+    val online = tunnel == "Public MCP connected"
+    val tone = if (stableUrl == null) Tone.IDLE else tunnelTone(tunnel)
+    val publicStatus = when {
+        stableUrl == null -> "Setup needed"
+        online -> "Online"
+        tone == Tone.BUSY -> "Connecting"
+        else -> "Offline"
+    }
+    val identity = dev.n2k02.mcplogger.core.McpDeviceIdentity.details(context)
+    val legacyProviders = McpConnectionCardPolicy.legacyProviders(legacyClients.map { it.domain })
 
     fun copy(label: String, value: String, sensitive: Boolean = false) {
         if (value.isBlank()) return
@@ -211,251 +227,160 @@ private fun BridgePage(modifier: Modifier) {
         clipboard.setPrimaryClip(clip)
         hint = if (sensitive) "$label copied. Clear the clipboard after use." else "$label copied."
     }
-
     fun sendAction(action: String) {
         runCatching {
             androidx.core.content.ContextCompat.startForegroundService(context,
                 Intent(context, LogMonitorService::class.java).setAction(action))
         }.onFailure { hint = "Cannot start MCP service: " + it.javaClass.simpleName }
     }
-
-    val requestedRevoke = revokeAgent
-    if (requestedRevoke != null) AlertDialog(
-        onDismissRequest = { revokeAgent = null },
-        title = { Text("Revoke this agent?") },
-        text = { Text(requestedRevoke.name + " (" + requestedRevoke.domain +
-            ") · Client ID …" + requestedRevoke.id.takeLast(8) +
-            " will lose access immediately. It can only reconnect by getting your approval again.") },
-        confirmButton = {
-            TextButton(onClick = {
-                dev.n2k02.mcplogger.core.LocalMcpOAuth.revokeClient(context, requestedRevoke.id)
-                revokeAgent = null
-                hint = "Access revoked for " + requestedRevoke.name
-            }) { Text("Revoke") }
-        },
-        dismissButton = { TextButton(onClick = { revokeAgent = null }) { Text("Cancel") } },
-    )
-
-    if (resetOauth) AlertDialog(
-        onDismissRequest = { resetOauth = false },
-        title = { Text("Reset all OAuth authorizations?") },
-        text = { Text("Revokes all AI agent access tokens, clears pending approvals and repairs inaccessible OAuth state. Your public MCP URL and shared access key stay unchanged. Reconnect each agent afterward.") },
-        confirmButton = {
-            TextButton(onClick = {
-                resetOauth = false
-                runCatching {
-                    dev.n2k02.mcplogger.core.LocalMcpOAuth.resetAuthorizations(context)
-                    hint = "OAuth authorizations reset. Reconnect your AI agent."
-                }.onFailure { hint = "Could not reset OAuth state: " + it.javaClass.simpleName }
-            }) { Text("Reset OAuth") }
-        },
-        dismissButton = { TextButton(onClick = { resetOauth = false }) { Text("Cancel") } },
-    )
+    fun openClient(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+            .onFailure { hint = "Unable to open connector settings." }
+    }
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val stableUrl = StableMcpRelay.publicMcpUrl(context)
-        val publicStatus = when {
-            stableUrl == null -> "Setup needed"
-            tunnel == "Public MCP connected" -> "Online"
-            tunnel.contains("reconnect", true) || tunnel.contains("connect", true) ||
-                tunnel.contains("starting", true) -> "Connecting"
-            else -> "Offline"
-        }
-        CardHeader(Icons.Rounded.Cloud, "Public MCP",
-            if (stableUrl == null) Tone.IDLE else tunnelTone(tunnel),
-            publicStatus, subtitle = when {
-                stableUrl == null -> "Permanent HTTPS endpoint not configured"
-                tunnel == "Public MCP connected" -> "Permanent endpoint connected"
-                else -> "Permanent endpoint: $tunnel"
-            })
-        Text("One permanent URL for ChatGPT. The Android app automatically maintains the underlying tunnel after network changes and restarts.",
-            style = MaterialTheme.typography.bodySmall)
-        Text("Phone-hosted server: $local", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalDivider()
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Start MCP on boot", style = MaterialTheme.typography.bodyLarge)
-                Text("Start the local server and tunnel after the phone restarts.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = startMcpOnBoot, onCheckedChange = { enabled ->
-                startMcpOnBoot = enabled
-                McpBootSettings.setStartOnBoot(context, enabled)
-            })
-        }
-        OutlinedTextField(
-            value = if (editingPermanentUrl) permanentUrl else stableUrl.orEmpty(),
-            onValueChange = { if (editingPermanentUrl) permanentUrl = it },
-            readOnly = !editingPermanentUrl,
-            label = { Text("Permanent HTTPS MCP URL") },
-            placeholder = { Text("https://your-worker.workers.dev/mcp") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-            trailingIcon = {
-                if (!editingPermanentUrl) IconButton(
-                    onClick = { copy("Permanent MCP URL", stableUrl.orEmpty()) },
-                    enabled = !stableUrl.isNullOrBlank()
-                ) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy permanent MCP URL") }
-            }
-        )
-        if (editingPermanentUrl) {
-            Text("Initial setup only: deploy the bundled Cloudflare Worker, then enter its URL and private registration secret. GitHub Pages cannot host a live MCP endpoint.",
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(value = permanentKey, onValueChange = { permanentKey = it },
-                label = { Text("Worker registration secret") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                visualTransformation = PasswordVisualTransformation())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = {
-                    if (permanentUrl.isNotBlank() && permanentKey.isNotBlank() &&
-                        StableMcpRelay.save(context, permanentUrl, permanentKey)) {
-                        editingPermanentUrl = false
-                        hint = "Permanent endpoint saved. Connecting automatically…"
-                        sendAction(LogMonitorService.TUNNEL_RESTART)
-                    } else {
-                        hint = "Enter a deployed *.workers.dev/mcp URL and its matching 32+ character secret."
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CardHeader(Icons.Rounded.Cloud, "MCP server", tone, publicStatus)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(identity.optString("device_name"), style = MaterialTheme.typography.titleMedium)
+                        Text("Android " + identity.optString("android_version") + " · " +
+                            if (serverRunning) "Local server running" else local,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }) { Text("Save and connect") }
-                if (stableUrl != null) TextButton(onClick = {
-                    permanentUrl = stableUrl
-                    permanentKey = StableMcpRelay.savedKey(context)
-                    editingPermanentUrl = false
-                }) { Text("Cancel") }
-            }
-        } else {
-            TextButton(onClick = {
-                permanentUrl = StableMcpRelay.savedUrl(context)
-                permanentKey = StableMcpRelay.savedKey(context)
-                editingPermanentUrl = true
-            }) { Text("Change permanent endpoint") }
-        }
-        OutlinedTextField(value = clientToken,
-            onValueChange = {}, readOnly = true,
-            label = { Text("MCP client access key") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = {
-                    copy("MCP client access key", clientToken, sensitive = true)
-                }, enabled = clientToken.isNotBlank()) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy MCP client access key")
+                    StatusBadge(if (serverRunning) "Running" else "Stopped", localMcpTone(local))
                 }
-            })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val serverRunning = local == "Local server running"
-            FilledTonalButton(onClick = {
-                if (serverRunning) {
-                    // Stop must not use startForegroundService: the service may not
-                    // promote itself to foreground on this path.
-                    runCatching {
-                        context.startService(Intent(context, LogMonitorService::class.java)
-                            .setAction(LogMonitorService.LOCAL_STOP))
-                        hint = "Stopping server…"
-                    }.onFailure { hint = "Cannot stop MCP service: " + it.javaClass.simpleName }
-                } else {
-                    hint = "Starting server…"
-                    sendAction(LogMonitorService.LOCAL_START)
+                OutlinedTextField(value = stableUrl.orEmpty(), onValueChange = {}, readOnly = true,
+                    label = { Text("MCP URL") }, modifier = Modifier.fillMaxWidth(), singleLine = false,
+                    maxLines = 3, trailingIcon = {
+                        IconButton(onClick = { copy("Permanent MCP URL", stableUrl.orEmpty()) },
+                            enabled = !stableUrl.isNullOrBlank()) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy permanent MCP URL")
+                        }
+                    })
+                if (!online && stableUrl != null) Text(tunnel, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(modifier = Modifier.weight(1f), onClick = {
+                        if (serverRunning) {
+                            runCatching {
+                                context.startService(Intent(context, LogMonitorService::class.java)
+                                    .setAction(LogMonitorService.LOCAL_STOP))
+                                hint = "Stopping server…"
+                            }.onFailure { hint = "Cannot stop MCP service: " + it.javaClass.simpleName }
+                        } else sendAction(LogMonitorService.LOCAL_START)
+                    }) {
+                        Icon(if (serverRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (serverRunning) "Stop" else "Start")
+                    }
+                    OutlinedButton(modifier = Modifier.weight(1f),
+                        onClick = { sendAction(LogMonitorService.TUNNEL_RESTART) }, enabled = serverRunning) {
+                        Icon(Icons.Rounded.Refresh, null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reconnect")
+                    }
                 }
-            }) {
-                Icon(if (serverRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
-                Spacer(Modifier.width(6.dp))
-                Text(if (serverRunning) "Stop server" else "Start server")
             }
-            OutlinedButton(onClick = { sendAction(LogMonitorService.TUNNEL_RESTART) },
-                enabled = serverRunning) {
-                Icon(Icons.Rounded.Refresh, null)
-                Spacer(Modifier.width(6.dp))
-                Text("Reconnect tunnel")
-            }
-        }
-        Text("Reconnecting the tunnel, restarting the app, or changing networks does not rotate your MCP URL or client access key.",
-            style = MaterialTheme.typography.bodySmall)
-        if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall)
-        }
         }
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        CardHeader(Icons.Rounded.Link, "Connect your AI client", Tone.BUSY, null)
-        Text("One connection flow for Claude, ChatGPT and any compatible MCP agent.",
-            style = MaterialTheme.typography.bodyMedium)
-        Text("1. Once the permanent endpoint shows Online, copy the single HTTPS MCP URL above.",
-            style = MaterialTheme.typography.bodySmall)
-        Text("2. In your AI agent's custom MCP connector, paste that URL. Select OAuth and automatic client registration (DCR) if requested. No custom headers are needed.",
-            style = MaterialTheme.typography.bodySmall)
-        Text("3. The agent opens this phone-hosted authorization page. Check the requesting agent name and redirect domain before approving.",
-            style = MaterialTheme.typography.bodySmall)
-        Text("4. Enter the existing MCP client access key shown above on the authorization page, then tap Approve access.",
-            style = MaterialTheme.typography.bodySmall)
-        Text("5. The agent connects with its own access token. Manage or revoke its access below without affecting other agents.",
-            style = MaterialTheme.typography.bodySmall)
-        Text("The original key stays private. Each new agent repeats the same flow. It must support OAuth with dynamic client registration; some providers require other registration methods.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://claude.ai/new#customize/connectors/yours")))
-                }
-            }) { Text("Open Claude") }
-            OutlinedButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://chatgpt.com/plugins")))
-                }
-            }) { Text("Open ChatGPT") }
-        }
-        HorizontalDivider()
-        Text("Authorized MCP agents", style = MaterialTheme.typography.titleSmall)
-        Text("Added dates identify registrations. Exact matching agent registrations " +
-            "are automatically cleaned up after a replacement is successfully authorized.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (agents.isEmpty()) {
-            Text("No agents connected by OAuth yet.",
-                style = MaterialTheme.typography.bodySmall)
-        } else {
-            agents.forEach { agent ->
-                Row(modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(agent.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(agent.domain, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val dateLabel = if (agent.authorizedAtMillis > 0L)
-                            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                                .format(Date(agent.authorizedAtMillis))
-                        else "Unavailable (authorized before update)"
-                        Text("Added: " + dateLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Client ID: …" + agent.id.takeLast(8),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (agent.duplicateCount > 1)
-                            Text("Matching registrations: " + agent.duplicateCount +
-                                " · revoke older entries individually",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CardHeader(Icons.Rounded.Link, "AI connections", Tone.IDLE, null)
+                for ((provider, label, url) in listOf(
+                    Triple("chatgpt", "ChatGPT", "https://chatgpt.com/plugins"),
+                    Triple("claude", "Claude", "https://claude.ai/new#customize/connectors/yours"))) {
+                    val state = McpConnectionCardPolicy.providerState(provider, online,
+                        aiConnections.cloudOAuth, aiConnections.connected, legacyProviders)
+                    Row(Modifier.fillMaxWidth().clickable { openClient(url) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.SmartToy, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        StatusBadge(state.label, state.tone)
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Open " + label)
                     }
-                    TextButton(onClick = { revokeAgent = agent }) { Text("Revoke") }
+                    if (provider == "chatgpt") HorizontalDivider()
+                }
+                Text(if (aiConnections.cloudOAuth) "Server sign-in · badges show recent activity."
+                    else "Phone sign-in · badges show valid local authorizations.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { showSetup = !showSetup }) {
+                    Text(if (showSetup) "Hide connection help" else "Connection help")
+                    Icon(if (showSetup) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                }
+                if (showSetup) {
+                    Text("Copy the MCP URL and add it to your AI client's custom connector using OAuth and automatic registration (DCR). Verify the client and callback domain before approving.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text(if (aiConnections.cloudOAuth)
+                        "Sign in with the original phone's existing MCP client access key, configured as the Logger owner key on the server. Other phones retain their own local keys."
+                        else "Approve using the MCP client access key below. This key can also be reused for server sign-in.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = clientToken,
+                        onValueChange = {}, readOnly = true, label = { Text("MCP client access key") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), trailingIcon = {
+                            IconButton(onClick = { copy("MCP client access key", clientToken, sensitive = true) },
+                                enabled = clientToken.isNotBlank()) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy MCP client access key")
+                            }
+                        })
+                    Text("Manage or disconnect the connector in ChatGPT or Claude. Logs stay on the phone until an authorized request.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
-        OutlinedButton(onClick = { resetOauth = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Reset OAuth authorizations")
-        }
-        Text("Use Reset only if OAuth approvals are stuck or storage is damaged. Existing OAuth clients must reconnect; the MCP URL and shared key remain intact.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("No separate Docker gateway or continuous log upload is required. Logs stay on the phone and are returned only when an authenticated MCP tool is called.",
-            style = MaterialTheme.typography.bodySmall)
-        }
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CardHeader(Icons.Rounded.Settings, "Server settings", Tone.IDLE, null)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Start MCP on boot", modifier = Modifier.weight(1f))
+                    Switch(checked = startMcpOnBoot, onCheckedChange = {
+                        startMcpOnBoot = it
+                        McpBootSettings.setStartOnBoot(context, it)
+                    })
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Device ID", style = MaterialTheme.typography.bodyMedium)
+                        Text(identity.optString("device_id"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { copy("Device ID", identity.optString("device_id")) }) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy device ID")
+                    }
+                }
+                Text("Device enrollment and shared diagnostics are automatic.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider()
+                TextButton(onClick = {
+                    permanentUrl = StableMcpRelay.savedUrl(context)
+                    permanentKey = StableMcpRelay.savedKey(context)
+                    editingPermanentUrl = !editingPermanentUrl
+                }) { Text(if (editingPermanentUrl) "Hide endpoint setup" else "Change permanent endpoint") }
+                if (editingPermanentUrl) {
+                    OutlinedTextField(value = permanentUrl, onValueChange = { permanentUrl = it },
+                        label = { Text("Permanent HTTPS MCP URL") }, modifier = Modifier.fillMaxWidth(),
+                        singleLine = false, maxLines = 3)
+                    OutlinedTextField(value = permanentKey, onValueChange = { permanentKey = it },
+                        label = { Text("Worker registration secret") }, modifier = Modifier.fillMaxWidth(),
+                        singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    FilledTonalButton(onClick = {
+                        if (permanentUrl.isNotBlank() && permanentKey.isNotBlank() &&
+                            StableMcpRelay.save(context, permanentUrl, permanentKey)) {
+                            editingPermanentUrl = false
+                            permanentKey = ""
+                            hint = "Endpoint saved. Connecting…"
+                            sendAction(LogMonitorService.TUNNEL_RESTART)
+                        } else hint = "Enter a valid Worker MCP URL and its matching registration secret."
+                    }) { Text("Save and connect") }
+                }
+                if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

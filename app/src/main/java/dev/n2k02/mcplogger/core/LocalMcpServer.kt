@@ -257,7 +257,8 @@ object LocalMcpServer {
                 val legacy = expected.isNotBlank() && MessageDigest.isEqual(
                     actual.toByteArray(StandardCharsets.UTF_8),
                     expected.toByteArray(StandardCharsets.UTF_8))
-                if (!legacy && !LocalMcpOAuth.validate(context, actual)) {
+                val delegated = path == "/mcp" && McpDeviceIdentity.acceptsRelay(context, actual)
+                if (!legacy && !delegated && !LocalMcpOAuth.validate(context, actual)) {
                     // Denials are counted without storing any untrusted payload,
                     // supplied credentials, access token, cookies or headers.
                     if (path == "/mcp") McpAuditStore.recordDenied(context, method, path,
@@ -269,6 +270,7 @@ object LocalMcpServer {
                     return
                 }
                 val agent = if (legacy) McpAuditStore.DIRECT
+                    else if (delegated) McpAuditStore.Agent("device-relay", "Authorized device relay", "Cloudflare Worker")
                     else LocalMcpOAuth.clientForToken(context, actual)?.let {
                         McpAuditStore.Agent(it.id, it.name, it.domain)
                     } ?: McpAuditStore.Agent("unknown-oauth", "Unknown OAuth agent", "Expired or revoked")
@@ -306,6 +308,7 @@ object LocalMcpServer {
                 // Capability is checked for every request, not just at OAuth login.
                 // A cached remote tool name cannot bypass a disabled permission.
                 val result = LocalMcpProtocol.execute(request,
+                    deviceIdentity = McpDeviceIdentity.details(context),
                     logsReader = {
                         // The authenticated MCP worker thread may block while
                         // one bounded shell read executes; no background polling.

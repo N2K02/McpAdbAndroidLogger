@@ -2,35 +2,19 @@
 
 This is the **current recommended connection method**. The phone hosts the MCP/OAuth server and runs a private outbound Cloudflare Quick Tunnel. A Worker fronts it with **one permanent public HTTPS URL**; it is **not** a static Cloudflare Pages site or the GitHub Pages website. No PC, Docker, or Termux is needed on the phone. The Android server must remain running for the remote URL to work.
 
-## Cloudflare Git builds: production and preview parity
+## Cloudflare Git builds: one production endpoint
 
-Use a **single Worker** named `mcpadbandroidlogger`, built from this
-`stable-relay/` directory. In **Settings → Builds**, configure the Git production
-branch as `main`, root directory `stable-relay`, no build command, and
-production deploy command `npx wrangler deploy`.
-
-Enable **Worker Previews** for experimental branches, with the same root
-directory and preview command `npx wrangler preview`. An explicit `previews`
-block and the separate `MCP_ROUTE` Durable Object binding are provided in
-`wrangler.toml`. Preview storage is separate from production. Experimental
-pushes must **never** run `wrangler deploy` against production.
-
-If GitHub shows a failing `Workers Builds` check, inspect the matching build
-under Cloudflare **Workers → Builds → Build logs**. A `wrangler preview`
-"missing previews block" error means the build is using the wrong config
-file or an outdated commit. Fix the **root directory** and confirm
-`wrangler.toml` includes `[previews]` and
-`[[previews.durable_objects.bindings]]`.
-
-Preview environments do **not** inherit runtime `DEVICE_TOKEN` secrets; do not
-copy a production registration secret into a public preview. A preview may
-correctly respond `503 Stable relay is not provisioned` until a distinct
-test-only registration secret is configured.
+Both APK channels use the same production Worker URL. Cloudflare tracks
+`experimental`, runs `npm ci && npm test` in `stable-relay`, and deploys
+with `npx wrangler deploy`. Only relay changes trigger production builds.
+Android APK release channels remain separate. Automatic experimental preview
+builds are disabled; optional isolated previews must not use production secrets
+or OAuth storage.
 
 ## A. Deploy the Worker (once, using the Cloudflare dashboard)
 
 1. Open [Cloudflare dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create** → **Worker** and connect the GitHub repository `N2K02/McpAdbAndroidLogger`. **Do not create a Pages/static-assets project**.
-2. Set **Production branch = `main`**, **Root directory = `stable-relay`**, **Build command = empty/None**, and **Deploy command = `npx wrangler deploy`**. Use the Worker name in [wrangler.toml](wrangler.toml): **`mcpadbandroidlogger`**. Do not use `wrangler pages deploy`.
+2. Set **Production branch = `experimental`**, **Root directory = `stable-relay`**, **Build command = `npm ci && npm test`**, and **Deploy command = `npx wrangler deploy`**. Use the Worker name in [wrangler.toml](wrangler.toml): **`mcpadbandroidlogger`**. Do not use `wrangler pages deploy`.
 3. The Worker is configured by this folder's [wrangler.toml](wrangler.toml) and [worker.mjs](worker.mjs). Confirm **Settings → Bindings** contains a **Durable Object** named `MCP_ROUTE` with class `McpRoute`. Never delete this binding.
 4. Under **Domains**, enable the `workers.dev` route. Copy the complete hostname actually assigned to your account. Cloudflare's **Deployments → Ready** means the *Worker code* is deployed, **not** that the Android MCP route is online.
 
@@ -95,4 +79,91 @@ Some clients require OAuth configurations this app does not support (for example
 
 ## Developer regression check
 
-Run `node --test stable-relay/worker.test.mjs` to test the Worker registration/authentication, route TTL and request filtering. These are source tests, not a live phone/Cloudflare integration test.
+Run `cd stable-relay && npm ci && npm test` to test Worker OAuth, registration, routing, and request filtering. These are source tests, not a live phone/Cloudflare integration test.
+
+
+## Multiple phones (experimental)
+
+Deploy the updated Worker **before** updating or connecting additional phones; the old
+Worker overwrites the sole route. Update the existing authorization phone first.
+Use the same Worker URL and registration secret on all phones you own. The first
+identity-aware registration pins the OAuth authority on an empty relay; an existing
+legacy route is adopted if its tunnel matches, or automatically by the first
+upgraded phone after the old lease expires. Update the original phone first to
+preserve its OAuth authority. A pinned primary cannot be replaced by another heartbeat.
+
+Additional phones enroll automatically when configured with the same Worker URL
+and registration secret; no sharing switch, alias or primary selection is needed.
+This grants all agents authorized on the primary phone read-only access to every
+enrolled phone. Stop the phone's MCP server or remove its Worker configuration
+to stop access. Each installation has a random persistent ID and a separate
+delegated-read key; clearing app data creates a new identity. Device name comes
+from Android's system settings with model fallback. Rename the phone in Android
+settings if desired; the next heartbeat updates the name. Diagnostics remain on demand.
+
+Refresh the connector's catalog. Call `list_devices` and pass its `device_id`
+to any existing diagnostic tool. Without an ID, the request always targets the
+pinned primary. If a selected device is offline or unavailable, the request fails
+rather than switching devices. The primary must be online for authentication;
+its existing OAuth clients and keys remain unchanged. Keep the registration
+secret private and use this deployment only for a single trusted owner group.
+The Worker stores device metadata, expiring tunnel URLs and per-device delegated
+read keys in its private Durable Object, never logs or client OAuth tokens.
+No names or device list are exposed before primary authentication.
+
+## Worker-hosted OAuth (opt-in)
+
+This mode signs MCP clients in at the same HTTPS Worker address, even when
+every phone is offline. It does **not** introduce a primary phone. Every
+phone uses the same Worker URL and existing `DEVICE_TOKEN` to enroll. A
+connector uses a separate owner sign-in key and receives its own scoped OAuth
+tokens. The Worker never forwards those tokens to a phone; it uses that
+phone's private relay credential. Diagnostics only run on the selected phone.
+
+### Production activation (same URL for both APK channels)
+
+The production KV namespace is retained for rollback; OAuth state now uses a dedicated instance of the existing MCP_ROUTE Durable Object for atomic legacy-compatible token and ticket storage. The `MCP_PUBLIC_ORIGIN` are defined in
+`wrangler.toml`. Keep `DEVICE_TOKEN` unchanged. In the production Worker's
+runtime settings, add a distinct secret named `MCP_OWNER_KEY`. Reuse the original
+phone's existing MCP client access key: copy it from MCP connection → AI
+connections → Connection help. Its randomly generated 64-character hex value
+already meets the server's format requirement. Do not rotate it or reuse
+`DEVICE_TOKEN`. The key remains in the phone's private app storage; additional
+phones keep their own local keys, not separate server owner keys. Paste the
+original key directly into the Cloudflare runtime secret setting. Never put
+its value in the APK, repository, logs, or chat.
+
+Only after that secret exists, set the runtime text variable
+`MCP_AUTH_MODE` to `worker` and deploy. The Wrangler `keep_vars` setting
+preserves this runtime activation flag across subsequent builds. Check
+`/health` for `auth: worker`, reconnect existing AI clients using the same
+MCP URL, and enter the original phone's existing access key on the server's authorization page.
+Legacy phone-issued tokens and tokens from the previous Worker OAuth library do not carry over. Verify device discovery and
+explicit device routing with the updated APK. The server OAuth flow must work
+even when all phones are offline.
+
+Missing cloud OAuth configuration in explicit worker mode fails closed; it
+does not fall back to phone sign-in. Leaving `MCP_AUTH_MODE` unset keeps
+the current phone-hosted mode. Roll back during a planned migration by
+restoring the previous Worker configuration and OAuth mode, not by deleting
+the Durable Object. In worker mode `/health` checks the server, not the
+phones. The client can use the OAuth revocation endpoint; rotating
+`MCP_OWNER_KEY` forces all existing Worker OAuth clients to reconnect.
+Apply request rate limits to the public registration and approval endpoints
+if exposing this deployment beyond its intended single-owner use.
+
+Maintain [tools.json](tools.json) in sync with Android's protocol catalog.
+Android's catalog parity test compares all tool names and schemas. The Worker
+adds a required `device_id` to each Android tool and serves the catalog even
+with no phones online.
+
+The Android connection page no longer lists or revokes individual grants.
+It shows ChatGPT and Claude badges when those providers have recently made an
+authenticated MCP request. The provider is derived from the OAuth grant's
+verified callback origin, not its display name or device tunnel status.
+Badges are server-wide, expire after at most 15 minutes without another
+verified call (or earlier at token expiry), and update on phone heartbeats.
+Disconnect a client from the connector app to remove its access there.
+For an emergency Worker-wide invalidation, rotate the owner key. Existing
+legacy grants are still separate from Worker grants and can be invalidated
+by rotating the legacy phone access key.

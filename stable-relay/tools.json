@@ -1,0 +1,805 @@
+[
+  {
+    "description": "Read cached ADB shell status and whether a Logcat request is currently running",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_device_status",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Fetch the installed third-party app list from Android on demand",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "1-500",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_installed_apps",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Fetch one bounded Android Logcat snapshot on demand; return redacted events using a cursor and optional verified package_name",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "after_cursor": {
+          "type": "integer"
+        },
+        "buffers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "format": {
+          "description": "Legacy accepted parameter. Captures always use uid+epoch for parser compatibility; JSON response format is fixed.",
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "limit": {
+          "description": "1-500",
+          "type": "integer"
+        },
+        "mode": {
+          "description": "snapshot only; no remote continuous capture",
+          "type": "string"
+        },
+        "package_name": {
+          "description": "Optional exact Android package name from list_installed_apps, e.g. com.example.app. Matches the verified UID, not mentions in log text. Unknown or unavailable packages return no logs; omit for all packages.",
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "since": {
+          "description": "Epoch milliseconds",
+          "type": "integer"
+        },
+        "tags": {
+          "description": "Exact tag names or TAG:PRIORITY filters; bare tags default to V.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_live_logs",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Search a freshly fetched bounded Android Logcat snapshot; optionally filter by verified package_name",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "buffers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "format": {
+          "description": "Legacy accepted parameter. Captures always use uid+epoch for parser compatibility; JSON response format is fixed.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "1-500",
+          "type": "integer"
+        },
+        "mode": {
+          "description": "snapshot only; no remote continuous capture",
+          "type": "string"
+        },
+        "package_name": {
+          "description": "Optional exact Android package name from list_installed_apps, e.g. com.example.app. Matches the verified UID, not mentions in log text. Unknown or unavailable packages return no logs; omit for all packages.",
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "since": {
+          "description": "Epoch milliseconds",
+          "type": "integer"
+        },
+        "tags": {
+          "description": "Exact tag names or TAG:PRIORITY filters; bare tags default to V.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "search_logs",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Fetch recent Android crashes on demand; optionally filter by verified package_name",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "buffers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "format": {
+          "description": "Legacy accepted parameter. Captures always use uid+epoch for parser compatibility; JSON response format is fixed.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "1-500",
+          "type": "integer"
+        },
+        "mode": {
+          "description": "snapshot only; no remote continuous capture",
+          "type": "string"
+        },
+        "package_name": {
+          "description": "Optional exact Android package name from list_installed_apps, e.g. com.example.app. Matches the verified UID, not mentions in log text. Unknown or unavailable packages return no logs; omit for all packages.",
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "since": {
+          "description": "Epoch milliseconds",
+          "type": "integer"
+        },
+        "tags": {
+          "description": "Exact tag names or TAG:PRIORITY filters; bare tags default to V.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_crashes",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Fetch recent Android ANRs on demand; optionally filter by verified package_name",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "buffers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "format": {
+          "description": "Legacy accepted parameter. Captures always use uid+epoch for parser compatibility; JSON response format is fixed.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "1-500",
+          "type": "integer"
+        },
+        "mode": {
+          "description": "snapshot only; no remote continuous capture",
+          "type": "string"
+        },
+        "package_name": {
+          "description": "Optional exact Android package name from list_installed_apps, e.g. com.example.app. Matches the verified UID, not mentions in log text. Unknown or unavailable packages return no logs; omit for all packages.",
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "since": {
+          "description": "Epoch milliseconds",
+          "type": "integer"
+        },
+        "tags": {
+          "description": "Exact tag names or TAG:PRIORITY filters; bare tags default to V.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_anrs",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read one bounded top CPU process snapshot; optional exact package_name filter",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "1-50",
+          "type": "integer"
+        },
+        "package_name": {
+          "description": "Exact Android package, e.g. com.vrec.app. Required for frame timing.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_cpu_usage",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read recent UI frame timing and GPU completion latency (not GPU utilization) for one app",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "frame_budget_ms": {
+          "description": "Frame budget 5-50 ms; 16.67 is 60 Hz and 8.33 is 120 Hz.",
+          "type": "number"
+        },
+        "package_name": {
+          "description": "Exact Android package, e.g. com.vrec.app. Required for frame timing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name"
+      ],
+      "type": "object"
+    },
+    "name": "get_frame_timing",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read CPU plus optional app UI frame timing in a bounded on-demand request",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "frame_budget_ms": {
+          "description": "Frame budget 5-50 ms; 16.67 is 60 Hz and 8.33 is 120 Hz.",
+          "type": "number"
+        },
+        "package_name": {
+          "description": "Exact Android package, e.g. com.vrec.app. Required for frame timing.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_performance_snapshot",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read decoder/surface lifecycle hints plus separate main-app and Chromium renderer CPU snapshots",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "package_name": {
+          "description": "Exact Android package, e.g. com.vrec.app. Required for frame timing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name"
+      ],
+      "type": "object"
+    },
+    "name": "get_decoder_surface_profile",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read bounded Shizuku Binder-backed shell verification and latency, not integrated ADB socket metrics",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_adb_transport_profile",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read battery temperature, charge state and estimated per-UID energy since charge on demand",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_battery_diagnostics",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read RAM, swap and kernel PSI memory stall metrics in a bounded on-demand snapshot",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_memory_pressure",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read currently held partial wakelocks plus per-UID partial hold times since charge",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "1-50",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_wakelock_usage",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Store an in-memory battery/wakelock baseline for a later screen-off comparison; no polling",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_screen_off_baseline",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read delta wake-lock durations and actual reported screen-off duration since the baseline",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "1-50",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_screen_off_report",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "List app-associated SurfaceFlinger layers (not per-app CPU or GPU); private layer titles omitted",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "1-50",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_surfaceflinger_layers",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Sample 3-10 seconds of SurfaceFlinger TimeStats frames and compositor CPU, rank likely app render contributors; momentarily resets TimeStats",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_seconds": {
+          "description": "Explicit capture duration 3-10 seconds, default 5.",
+          "type": "integer"
+        },
+        "limit": {
+          "description": "1-50",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_surfaceflinger_activity",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Collect a 3-10 second Perfetto FrameTimeline and scheduling trace where an on-device processor is available; returns sanitized per-app counts and shared compositor CPU only",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_seconds": {
+          "description": "Explicit capture duration 3-10 seconds, default 5.",
+          "type": "integer"
+        },
+        "limit": {
+          "description": "1-50",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_surfaceflinger_perfetto",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "List built-in and locally saved diagnostic Logcat profiles",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "list_logcat_profiles",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Capture bounded contemporaneous Logcat, CPU, memory and battery diagnostics",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer"
+        },
+        "package_name": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_diagnostic_correlation",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Inspect exact app processes, total PSS and Android runtime permission grants on demand",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "package_name": {
+          "description": "Required exact installed Android package name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name"
+      ],
+      "type": "object"
+    },
+    "name": "get_app_runtime",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read safe AppOps modes for a validated app without revealing operation history",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "package_name": {
+          "description": "Required exact installed Android package name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name"
+      ],
+      "type": "object"
+    },
+    "name": "get_app_ops",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Inspect exact-app running service and foreground-service hints on demand",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "package_name": {
+          "description": "Required exact installed Android package name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name"
+      ],
+      "type": "object"
+    },
+    "name": "get_app_services",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Summarize app audio-focus, recording and playback hints without raw audio data",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "package_name": {
+          "description": "Required exact installed Android package name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name"
+      ],
+      "type": "object"
+    },
+    "name": "get_app_audio_state",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Inspect exact-app JobScheduler activity and restriction hints on demand",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "package_name": {
+          "description": "Required exact installed Android package name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name"
+      ],
+      "type": "object"
+    },
+    "name": "get_app_jobs",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read thermal status and available CPU, GPU, skin and battery temperature summaries",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_thermal_state",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Group recent Logcat crash and ANR signatures without raw traces or false UID attribution",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "1-50 grouped signatures",
+          "type": "integer"
+        },
+        "package_name": {
+          "description": "Optional exact package from verified UID map",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_crash_triage",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Discover supported Android diagnostic services and explain privilege limitations",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_device_capabilities",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  }
+]

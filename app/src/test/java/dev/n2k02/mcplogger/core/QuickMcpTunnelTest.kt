@@ -66,7 +66,7 @@ class QuickMcpTunnelTest {
         assertFalse(reconnect.contains("BridgeClient.saveClientToken"))
         assertFalse(service.contains("TUNNEL_ROTATE"))
         val ui = read("LoggerUi.kt")
-        assertEquals(1, ui.split("CardHeader(Icons.Rounded.Cloud, " + ('"') + "Public MCP" + ('"')).size - 1)
+        assertEquals(1, ui.split("CardHeader(Icons.Rounded.Cloud, " + ('"') + "MCP server" + ('"')).size - 1)
         assertFalse(ui.contains("Permanent relay (optional)"))
         assertFalse(ui.contains("Rotate URL and access key"))
         assertTrue(ui.contains("Permanent HTTPS MCP URL"))

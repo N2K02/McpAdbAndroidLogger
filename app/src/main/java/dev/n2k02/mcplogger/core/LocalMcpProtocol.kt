@@ -32,7 +32,8 @@ internal object LocalMcpProtocol {
                 logsReader: (() -> List<LogEvent>)? = null,
                 appsReader: (() -> List<String>)? = null,
                 performanceReader: ((String, JSONObject) -> JSONObject)? = null,
-                captureReader: ((DiagnosticLogcat.Options) -> List<LogEvent>)? = null): JSONObject? {
+                captureReader: ((DiagnosticLogcat.Options) -> List<LogEvent>)? = null,
+                deviceIdentity: JSONObject? = null): JSONObject? {
         val id = req.opt("id") ?: JSONObject.NULL
         val method = req.optString("method")
         if (req.optString("jsonrpc") != "2.0" || method.isEmpty())
@@ -51,9 +52,12 @@ internal object LocalMcpProtocol {
                     val name = params.optString("name")
                     MonitorState.beginMcpTool(name)
                     val body = try {
-                        val output = readTool(name, params.optJSONObject("arguments") ?: JSONObject(),
+                        val args = params.optJSONObject("arguments") ?: JSONObject()
+                        if (args.has("device_id")) require(deviceIdentity != null &&
+                            args.optString("device_id") == deviceIdentity.optString("device_id"))
+                        val output = readTool(name, args,
                             auditReader, logsReader, appsReader, performanceReader, captureReader)
-                        toolResult(output, false)
+                        toolResult(withDevice(output, deviceIdentity), false)
                     } catch (e: IllegalArgumentException) {
                         throw e
                     } catch (e: Exception) {
@@ -66,8 +70,8 @@ internal object LocalMcpProtocol {
                                 "diagnostic_timeout"
                             else -> "diagnostic_failed"
                         }
-                        toolResult(JSONObject().put("status", "unavailable")
-                            .put("reason", reason).put("retryable", true), true)
+                        toolResult(withDevice(JSONObject().put("status", "unavailable")
+                            .put("reason", reason).put("retryable", true), deviceIdentity), true)
                     } finally {
                         MonitorState.endMcpTool(name)
                     }
@@ -81,6 +85,13 @@ internal object LocalMcpProtocol {
         } catch (_: Exception) {
             error(id, -32603, "Internal error")
         }
+    }
+
+    internal fun withDevice(body: Any, identity: JSONObject?): Any {
+        if (identity == null) return body
+        val result = if (body is JSONObject) body else JSONObject().put("data", body)
+        for (key in identity.keys()) result.put(key, identity.get(key))
+        return result
     }
 
     internal fun toolResult(body: Any, failed: Boolean): JSONObject =

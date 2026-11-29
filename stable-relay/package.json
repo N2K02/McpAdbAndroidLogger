@@ -1,0 +1,11 @@
+{
+  "name": "logger-stable-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import ./test-runtime.mjs --test *.test.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0"
+  }
+}

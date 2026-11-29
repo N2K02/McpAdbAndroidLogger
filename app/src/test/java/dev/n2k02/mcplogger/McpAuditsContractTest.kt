@@ -55,11 +55,12 @@ class McpAuditsContractTest {
         assertTrue(policy.contains("private val secretName"))
     }
 
-    @Test fun oauthRecoveryRequiresUserConfirmationAndKeyIsReadOnly() {
+    @Test fun androidPageHasNoGrantControlsAndLegacyKeyIsReadOnly() {
         val ui = source(root + "LoggerUi.kt")
         val oauth = source(root + "core/LocalMcpOAuth.kt")
-        assertTrue(ui.contains("Reset all OAuth authorizations?"))
-        assertTrue(ui.contains("resetAuthorizations(context)"))
+        assertFalse(ui.contains("Reset all OAuth authorizations?"))
+        assertFalse(ui.contains("resetAuthorizations(context)"))
+        assertFalse(ui.contains("revokeClient(context"))
         assertTrue(ui.contains("onValueChange = {}, readOnly = true"))
         assertTrue(oauth.contains("AtomicFile(stateFile(c)).delete()"))
         assertFalse(ui.contains("onValueChange = { BridgeClient.saveClientToken(context, it) }"))
