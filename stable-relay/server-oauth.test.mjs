@@ -312,7 +312,7 @@ test("discovery checks real reachability and rejects misattributed log responses
   await f.register(idB,"Huawei","huawei","b".repeat(72));
   let mode="offline";
   t.mock.method(globalThis,"fetch",async (url,options)=>{
-    const req=JSON.parse(options.body);
+    const req=JSON.parse(new TextDecoder().decode(options.body));
     if(url.hostname.startsWith("huawei")&&mode==="offline")return new Response("unavailable",{status:503});
     const id=url.hostname.startsWith("pixel")?idA:idB;
     return Response.json({jsonrpc:"2.0",id:req.id,result:{content:[{type:"text",text:JSON.stringify({
@@ -331,4 +331,27 @@ test("discovery checks real reachability and rejects misattributed log responses
   assert.equal(log.device_id,idA);assert.equal(log.device_name,"Pixel");assert.equal(log.data[0].message,"test log");
   mode="wrong";
   assert.match((await get("get_live_logs",{device_id:idA})).error.message,/identity/);
+});
+
+test("authorization form submission uses a manual redirect and supports legacy endpoint transition", async()=>{
+  const f=fixture(),p=await begin(f);
+  const original=f.env.MCP_ROUTE;
+  let approveRedirectMode;
+  f.env.MCP_ROUTE={getByName(name){
+    const stub=original.getByName(name);
+    return {fetch(request){
+      if(new URL(request.url).pathname==="/oauth/approve")approveRedirectMode=request.redirect;
+      return stub.fetch(request);
+    }};
+  }};
+  const stale=await f.call("/oauth/authorize",{method:"POST",headers:formHeaders,body:new URLSearchParams({handle:"old-session",decision:"approve",owner_key:ownerKey})});
+  assert.equal(stale.status,400);
+  assert.match(await stale.text(),/Authorization page expired/);
+  const a=await approve(f,p,ownerKey);
+  assert.equal(approveRedirectMode,"manual");
+  assert.equal(a.status,302);
+  assert.equal(new URL(a.headers.get("Location")).origin,new URL(callback).origin);
+  const next=await begin(f);
+  const alias=await f.call("/oauth/authorize",{method:"POST",headers:formHeaders,body:new URLSearchParams({ticket:next.handle,key:ownerKey})});
+  assert.equal(alias.status,302);
 });

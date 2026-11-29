@@ -166,7 +166,12 @@ async function processState(s,request,env,now){
   }
   if(request.headers.get("Content-Type")?.split(";",1)[0]!=="application/x-www-form-urlencoded")return response(415,"Unsupported form");
   const form=new URLSearchParams(await request.text());
-  if(path==="/oauth/approve"){
+  if(path==="/oauth/authorize" && !form.has("ticket")){
+    if(request.headers.get("Origin")!==issuer)return response(403,"Untrusted origin");
+    // A page opened under the earlier Worker OAuth implementation cannot be resumed safely.
+    return html("<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>MCP authorization expired</title></head><body><h2>Authorization page expired</h2><p>Return to ChatGPT or Claude and start a new connection using the same MCP URL and access key.</p></body></html>",400);
+  }
+  if(path==="/oauth/approve" || path==="/oauth/authorize"){
     // Keep stricter browser POST validation, plus the legacy strict-origin HTML policy.
     if(request.headers.get("Origin")!==issuer)return response(403,"Untrusted origin");
     const ticket=form.get("ticket")??"";
@@ -239,7 +244,7 @@ export async function workerOAuth(request,env){
     body=await new Blob(parts).arrayBuffer();
   }
   const state=env.MCP_ROUTE.getByName("oauth-state-v1");
-  if(url.pathname!=="/mcp")return state.fetch(new Request(request.url,{method:request.method,headers:request.headers,...(body!==undefined?{body}:{})}));
+  if(url.pathname!=="/mcp")return state.fetch(new Request(request.url,{method:request.method,headers:request.headers,redirect:"manual",...(body!==undefined?{body}:{})}));
   const verified=await state.fetch(new Request(request.url,{method:"GET",headers:request.headers}));
   if(verified.status!==200)return verified;
   if(request.method!=="POST")return response(405,"Use Streamable HTTP POST");

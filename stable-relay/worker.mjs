@@ -271,7 +271,7 @@ export class McpRoute {
       "Content-Type": "application/json", Accept: "application/json, text/event-stream",
     } });
     try {
-      const response = await this.proxy(upstream, target, JSON.stringify(msg), target.relayKey, timeoutMs);
+      const response = await this.proxy(upstream, target, new TextEncoder().encode(JSON.stringify(msg)), target.relayKey, timeoutMs);
       if (response.status !== 200) return null;
       const reply = await response.json();
       if (reply?.jsonrpc !== "2.0" || reply.id !== msg.id || !Array.isArray(reply.result?.content)) return null;
