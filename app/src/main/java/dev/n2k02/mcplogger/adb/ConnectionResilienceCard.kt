@@ -65,6 +65,9 @@ internal fun ConnectionResilienceCard(adb: AdbCore, resumeTick: Int, enabled: Bo
                 }
             }
             if (!state.connected) Text("Connect ADB to manage device-wide settings.", style = MaterialTheme.typography.bodySmall)
+            if (state.connected && keep == true && message.isEmpty())
+                Text("Pairing will not expire.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
