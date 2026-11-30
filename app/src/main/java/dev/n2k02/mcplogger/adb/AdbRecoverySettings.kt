@@ -3,7 +3,7 @@ package dev.n2k02.mcplogger.adb
 import android.content.Context
 import android.provider.Settings
 
-/** Persistent Shizuku session preferences. No ADB pairing or TCP configuration. */
+/** Persistent recovery and global Quit preferences. */
 object AdbRecoverySettings {
     private const val PREF = "mcp_logger"
     private fun p(context: Context) =

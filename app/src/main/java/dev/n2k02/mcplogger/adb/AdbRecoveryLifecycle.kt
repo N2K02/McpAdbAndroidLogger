@@ -31,7 +31,8 @@ object AdbRecoveryLifecycle {
 
     @Synchronized fun start(context: Context) {
         val app = context.applicationContext
-        if (AdbRecoverySettings.manuallyQuit(app)) return
+        ConnectionBackend.initialize(app)
+        if (AdbRecoverySettings.manuallyQuit(app) || ConnectionBackend.selected.value == null) return
         quitting = false
         AdbCoordinator.discover(app)
         configureWatchdog(app, AdbRecoverySettings.watchdog(app))
@@ -51,7 +52,7 @@ object AdbRecoveryLifecycle {
             recoverOnce(app, "app open")
             delay(45_000)
             while (isActive && AdbRecoverySettings.watchdog(app)) {
-                recoverOnce(app, "Shizuku watchdog")
+                recoverOnce(app, "Shell watchdog")
                 delay(120_000)
             }
         }
@@ -60,7 +61,9 @@ object AdbRecoveryLifecycle {
     suspend fun recoverOnce(context: Context, reason: String): Boolean =
         recoveryMutex.withLock {
             val app = context.applicationContext
-            if (quitting || !AdbRecoverySettings.backgroundRecoveryAllowed(app))
+            ConnectionBackend.initialize(app)
+            if (ConnectionBackend.selected.value == null) return@withLock false
+            if (quitting || AdbCoordinator.switching.value || !AdbRecoverySettings.backgroundRecoveryAllowed(app))
                 return@withLock false
             val now = android.os.SystemClock.elapsedRealtime()
             if (now < nextAllowedTime) return@withLock false
@@ -74,6 +77,8 @@ object AdbRecoveryLifecycle {
                     }
                     AdbCoordinator.verified.value = false
                 }
+                if (ConnectionBackend.selected.value == ConnectionBackend.ADB)
+                    SharedAdbHostAdapter.restoreAfterReboot(app)
                 val success = AdbCoordinator.connect(app).isSuccess
                 if (success) {
                     failedAttempts = 0
@@ -86,7 +91,7 @@ object AdbRecoveryLifecycle {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                MonitorState.error("Shizuku recovery ($reason): " + error.javaClass.simpleName)
+                MonitorState.error("Shell recovery ($reason): " + error.javaClass.simpleName)
                 false
             }
         }

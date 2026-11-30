@@ -388,7 +388,7 @@
     ]
   },
   {
-    "description": "Read bounded Shizuku Binder-backed shell verification and latency, not integrated ADB socket metrics",
+    "description": "Read selected ADB or Shizuku shell verification and latency",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},

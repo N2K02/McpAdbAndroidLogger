@@ -3,7 +3,7 @@ package dev.n2k02.mcplogger
 /** Main navigation: Home, MCP Audits, Logs, Settings, Quit. */
 internal enum class Page(val title: String) {
     HOME("Home"), MCP_AUDITS("MCP audits"), LOGS("Android Logcat"),
-    SETTINGS("Settings"), SHIZUKU("ADB"), BRIDGE("MCP connection"),
+    SETTINGS("Settings"), SHIZUKU("Connection"), BRIDGE("MCP connection"),
     UPDATES("About & updates")
 }
 

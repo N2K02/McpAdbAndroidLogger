@@ -1,43 +1,41 @@
 package dev.n2k02.mcplogger.adb
 
-import java.io.File
-import org.junit.Assert.assertFalse
+import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
-/**
- * Enforce Shizuku-only privilege transport. The ADB label in Settings is
- * intentional; legacy adb-core code and dependency must never return.
- */
-class ShizukuOnlyTransportContractTest {
-    private fun root(): File {
-        var current = File(System.getProperty("user.dir")).canonicalFile
-        repeat(8) {
-            if (File(current, "settings.gradle.kts").exists()) return current
-            current = current.parentFile ?: return@repeat
-        }
-        error("Could not locate Android repository root")
+class ConnectionBackendTest {
+    @Test fun explicitChoiceAndDefaultSuggestion() {
+        assertNull(ConnectionBackend.fromStored(null))
+        assertNull(ConnectionBackend.fromStored("legacy"))
+        assertEquals(ConnectionBackend.ADB, ConnectionBackend.initialSuggestion())
+        assertEquals(ConnectionBackend.ADB, ConnectionBackend.fromStored("ADB"))
+        assertEquals(ConnectionBackend.SHIZUKU, ConnectionBackend.fromStored("SHIZUKU"))
     }
-
-    @Test fun externalAdbCoreLibraryIsAbsent() {
-        val root = root()
-        root.walkTopDown()
-            .filter { it.isFile && (it.name.endsWith(".gradle.kts") || it.name == "gradle.properties") }
-            .forEach { file ->
-                val contents = file.readText()
-                assertFalse("${file.path} still references adb-core library",
-                    contents.contains("dev.n2k02:adb-core"))
-            }
+    private fun source(path: String): String {
+        val root = listOf(File("app"), File("../app")).first { it.isDirectory }
+        return root.resolve("src/main/java/dev/n2k02/mcplogger/$path").readText()
     }
-
-    @Test fun legacyCoreSourceIsAbsent() {
-        val root = root()
-        root.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" &&
-                it.path.replace('\\', '/').contains("/src/main/") }
-            .forEach { file ->
-                val contents = file.readText()
-                assertFalse("${file.path} imports the removed shared ADB core",
-                    contents.contains("dev.n2k02.adb.core"))
-            }
+    @Test fun selectionRoutesAndRetiresBothSessionsBeforeSaving() {
+        val transport = source("adb/AdbTransport.kt")
+        assertTrue(transport.contains("ConnectionBackend.ADB ->"))
+        assertTrue(transport.contains("ConnectionBackend.SHIZUKU ->"))
+        assertTrue(transport.contains("null -> error"))
+        val switch = source("adb/AdbCoordinator.kt").substringAfter("suspend fun select(").substringBefore("fun autoStart(")
+        assertTrue(switch.indexOf("SharedAdbHostAdapter.shutdown()") in 0 until switch.indexOf("ConnectionBackend.save"))
+        assertTrue(switch.indexOf("ShizukuHostAdapter.shutdown()") in 0 until switch.indexOf("ConnectionBackend.save"))
+        assertTrue(switch.contains("mcpToolsInFlight"))
+    }
+    @Test fun localAdbSharedScreensAndPairingReaderAreReused() {
+        val ui = source("ConnectionSettingsPage.kt")
+        assertTrue(ui.contains("AdbConnectionSettingsPage(adb, accessibilityEnabled, openAccessibility)"))
+        assertTrue(ui.contains("AdbHomeSetupPage(adb, accessibilityEnabled, openAccessibility)"))
+        val adapter = source("adb/SharedAdbHostAdapter.kt")
+        assertTrue(adapter.contains("LibAdbWire"))
+        assertTrue(adapter.contains("AdbOption.RESTORE_AFTER_RESTART"))
+        assertTrue(adapter.contains("restore_attempt_boot"))
+        val reader = source("adb/PairingAccessibilityService.kt")
+        assertTrue(reader.contains("ConnectionBackend.ADB"))
+        assertTrue(reader.contains("SharedAdbPairingAccessibilityService"))
     }
 }

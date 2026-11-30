@@ -57,8 +57,8 @@ internal fun HomeDashboard(
     val today = LogDayPolicy.dayStart(System.currentTimeMillis())
     val currentStats = if (stats.dayStartMs == today) stats else LogCaptureStats(dayStartMs = today)
     val buffered = manualLogs.count { it.epochMillis >= today }
-    val shizukuStatus = rememberShizukuAccessStatus()
-    val verified = shizukuStatus.shellReady
+    val backend by dev.n2k02.mcplogger.adb.ConnectionBackend.selected.collectAsState()
+    val verified by dev.n2k02.mcplogger.adb.AdbCoordinator.verified.collectAsState()
     val mcpActive = inFlight.isNotEmpty()
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -70,7 +70,7 @@ internal fun HomeDashboard(
             Text("Connection status", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HomeConnectionTile("ADB",
+                HomeConnectionTile(backend?.title ?: "Connection",
                     if (verified) "Shell UID 2000" else "Setup required",
                     Icons.Rounded.SettingsInputAntenna,
                     HomeBadgePolicy.adb(verified, false), Modifier.weight(1f), onAdb)
@@ -89,7 +89,7 @@ internal fun HomeDashboard(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CardHeader(Icons.Rounded.Terminal, "Manual Logcat (Today)",
                     if (active) Tone.BUSY else Tone.IDLE,
-                    if (active) "Reading" else if (verified) "Ready" else "No ADB",
+                    if (active) "Reading" else if (verified) "Ready" else "No shell access",
                     subtitle = "Local searches only")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     HomeInlineMetric("Captured today", currentStats.uniqueCaptured.toString(),
