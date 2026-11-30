@@ -9,6 +9,6 @@ class PairingAccessibilityService : SharedAdbPairingAccessibilityService() {
         ConnectionBackend.initialize(applicationContext)
         if (ConnectionBackend.selected.value != ConnectionBackend.ADB ||
             AdbCoordinator.switching.value || AdbRecoverySettings.manuallyQuit(applicationContext)) return null
-        return SharedAdbHostAdapter.core(applicationContext)
+        return runCatching { SharedAdbHostAdapter.core(applicationContext) }.getOrNull()
     }
 }

@@ -37,6 +37,30 @@ internal object SharedAdbHostAdapter {
         val previous = synchronized(this) { active.also { active = null } }
         previous?.let { AdbCoreRegistry.uninstall(it); it.quit() }
     }
+    /** Honor the opt-in only across a reboot, never a user turning debugging off this boot. */
+    fun restoreAfterReboot(context: Context) {
+        if (ConnectionBackend.selected.value != ConnectionBackend.ADB ||
+            AdbCoordinator.switching.value || AdbRecoverySettings.manuallyQuit(context)) return
+        val p = context.getSharedPreferences("mcp_logger_native_adb", Context.MODE_PRIVATE)
+        if (!p.getBoolean(AdbOption.RESTORE_AFTER_RESTART.name, false) ||
+            p.getBoolean("stopped", false) || !p.getBoolean("authorized", false) ||
+            context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != PackageManager.PERMISSION_GRANTED ||
+            android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val boot = android.provider.Settings.Global.getInt(context.contentResolver,
+                android.provider.Settings.Global.BOOT_COUNT, -1)
+            val last = p.getInt("verified_boot", -1)
+            if (boot < 0 || last < 0 || boot == last || p.getInt("restore_attempt_boot", -1) == boot) return
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            if (cm.getNetworkCapabilities(cm.activeNetwork)
+                    ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true) return
+            if (android.provider.Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) == 0) {
+                p.edit().putInt("restore_attempt_boot", boot).commit()
+                android.provider.Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 1)
+            }
+        }
+    }
+
     private class Choices(private val app: Context) : AdbPreferenceStore {
         private val p = app.getSharedPreferences("mcp_logger_native_adb", Context.MODE_PRIVATE)
         override fun enabled(option: AdbOption) = when (option) {
@@ -66,8 +90,8 @@ internal object SharedAdbHostAdapter {
             p.edit().putInt("port", port).putInt("boot", boot()).apply()
         }
         override fun lastVerifiedAt() = p.getLong("verified_at", 0L)
-        override fun setLastVerifiedAt(timeMs: Long) { p.edit().putLong("verified_at", timeMs).apply() }
+        override fun setLastVerifiedAt(timeMs: Long) { p.edit().putLong("verified_at", timeMs).putInt("verified_boot", boot()).apply() }
         override fun wasAuthorized() = p.getBoolean("authorized", false)
-        override fun setAuthorized() { p.edit().putBoolean("authorized", true).apply() }
+        override fun setAuthorized() { p.edit().putBoolean("authorized", true).putInt("verified_boot", boot()).apply() }
     }
 }

@@ -23,7 +23,7 @@ class HomeMcpCardAndStatusUiTest {
     @Test fun homeConnectionAndActivityLayoutIsCompactAndSeparatesManualFromMcp() {
         val home = code("HomeDashboard.kt")
         assertTrue(home.contains("Connection status"))
-        assertTrue(home.contains("HomeConnectionTile(\"ADB\""))
+        assertTrue(home.contains("HomeConnectionTile(backend?.title"))
         assertTrue(home.contains("HomeConnectionTile(\"MCP\""))
         assertTrue(home.contains("HomeInlineMetric(\"Captured today\""))
         assertTrue(home.contains("HomeInlineMetric(\"MCP Logcat reads\""))

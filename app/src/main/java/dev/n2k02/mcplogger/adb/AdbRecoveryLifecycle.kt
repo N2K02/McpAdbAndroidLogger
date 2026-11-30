@@ -61,6 +61,8 @@ object AdbRecoveryLifecycle {
     suspend fun recoverOnce(context: Context, reason: String): Boolean =
         recoveryMutex.withLock {
             val app = context.applicationContext
+            ConnectionBackend.initialize(app)
+            if (ConnectionBackend.selected.value == null) return@withLock false
             if (quitting || AdbCoordinator.switching.value || !AdbRecoverySettings.backgroundRecoveryAllowed(app))
                 return@withLock false
             val now = android.os.SystemClock.elapsedRealtime()
@@ -75,6 +77,8 @@ object AdbRecoveryLifecycle {
                     }
                     AdbCoordinator.verified.value = false
                 }
+                if (ConnectionBackend.selected.value == ConnectionBackend.ADB)
+                    SharedAdbHostAdapter.restoreAfterReboot(app)
                 val success = AdbCoordinator.connect(app).isSuccess
                 if (success) {
                     failedAttempts = 0

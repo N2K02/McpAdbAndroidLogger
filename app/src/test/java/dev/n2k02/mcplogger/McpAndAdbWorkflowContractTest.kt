@@ -28,7 +28,7 @@ class McpAndAdbWorkflowContractTest {
             
         val home = source("app/src/main/java/dev/n2k02/mcplogger/HomeDashboard.kt")
         val setup = source("app/src/main/java/dev/n2k02/mcplogger/ShizukuSettingsPage.kt")
-        assertTrue(home.contains("HomeConnectionTile(\"ADB\""))
+        assertTrue(home.contains("HomeConnectionTile(backend?.title"))
         assertFalse(home.contains("AdbHomeSetupCard()"))
         assertTrue(setup.contains("readShizukuAccessStatus()"))
         assertTrue(setup.contains("rememberShizukuAccessStatus()"))
@@ -37,7 +37,7 @@ class McpAndAdbWorkflowContractTest {
         assertTrue(settings.contains("Page.SHIZUKU"))
         assertFalse(settings.contains("Connect Android ADB"))
         assertFalse(settings.contains("Advanced: manual ports"))
-        assertTrue(settings.contains("ShizukuSettingsPage()"))
+        assertTrue(settings.contains("ConnectionSettingsPage()"))
         assertFalse(settings.contains("PairingAccessibilityService.enabled(context)"))
         // The five controls and two cards live in ONE versioned shared page,
         // rather than duplicated copies in each app.

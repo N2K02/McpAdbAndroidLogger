@@ -13,9 +13,9 @@ class AdbVrecAndBackgroundTunnelTest {
     @Test fun settingsMirrorLatestVrecTwoCardsAndActions() {
         val s = read(src + "LoggerUi.kt")
             
-        assertTrue(s.contains("ShizukuSettingsPage()"))
+        assertTrue(s.contains("ConnectionSettingsPage()"))
         assertTrue(s.contains("Page.SHIZUKU"))
-        assertTrue(s.contains("SettingsRow(\"ADB\""))
+        assertTrue(s.contains("SettingsRow(\"Connection\""))
         assertFalse(s.contains("Settings.ACTION_ACCESSIBILITY_SETTINGS"))
         assertFalse(s.contains("Pairing & recovery"))
         assertFalse(s.contains("Connection & security"))
@@ -61,7 +61,7 @@ class AdbVrecAndBackgroundTunnelTest {
         assertTrue(service.contains("AdbRecoverySettings.setManuallyQuit(applicationContext, true)"))
         assertTrue(service.contains("AdbRecoveryLifecycle.shutdown(applicationContext)"))
         assertTrue(service.contains("LocalMcpServer.stop()"))
-        assertFalse(read("app/src/main/AndroidManifest.xml").contains("PairingAccessibilityService"))
+        assertTrue(read("app/src/main/AndroidManifest.xml").contains("PairingAccessibilityService"))
     }
 
     @Test fun tunnelSupervisionDoesNotDependOnUiVisibility() {

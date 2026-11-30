@@ -22,11 +22,13 @@ object AdbCoordinator {
         ConnectionBackend.initialize(app)
         when (ConnectionBackend.selected.value) {
             ConnectionBackend.ADB -> {
+                SharedAdbHostAdapter.restoreAfterReboot(app)
                 val session = SharedAdbHostAdapter.core(app)
                 serviceOwner = true
                 observer?.cancel()
                 observer = scope.launch { session.state.collect { state ->
                     if (!switching.value && SharedAdbHostAdapter.current() === session) {
+                        if (state.phase == dev.n2k02.adb.core.AdbPhase.STOPPED) synchronized(this@AdbCoordinator) { serviceOwner = false }
                         verified.value = state.connected
                         MonitorState.adb.value = if (state.connected) "UID 2000 verified · ADB" else state.message
                     }
@@ -39,6 +41,7 @@ object AdbCoordinator {
                 observer?.cancel()
                 observer = scope.launch { session.state.collect { state ->
                     if (!switching.value && ShizukuHostAdapter.current() === session) {
+                        if (state.phase == dev.n2k02.mcplogger.shizuku.ShizukuPhase.STOPPED) synchronized(this@AdbCoordinator) { serviceOwner = false }
                         verified.value = state.connected
                         MonitorState.adb.value = if (state.connected) "UID 2000 verified · Shizuku" else state.message
                     }
@@ -79,6 +82,7 @@ object AdbCoordinator {
                     null -> false
                 }
                 verified.value = connected
+                if (userInitiated) discover(app)
                 check(connected) { "Selected shell is not verified" }
                 Result.success(Unit)
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -89,7 +93,7 @@ object AdbCoordinator {
         if (ConnectionBackend.selected.value == backend) return@withLock true
         if (MonitorState.active.value || MonitorState.mcpToolsInFlight.value.isNotEmpty()) return@withLock false
         val app = context.applicationContext
-        switching.value = true
+        synchronized(this@AdbCoordinator) { switching.value = true }
         verified.value = false
         MonitorState.adb.value = "Changing connection"
         try {
@@ -111,7 +115,7 @@ object AdbCoordinator {
     fun autoStart(context: Context) = AdbRecoverySettings.startOnBoot(context)
 
     suspend fun quit() = transitions.withLock {
-        switching.value = true
+        synchronized(this@AdbCoordinator) { switching.value = true }
         try {
             stopDiscovery()
             SharedAdbHostAdapter.shutdown()

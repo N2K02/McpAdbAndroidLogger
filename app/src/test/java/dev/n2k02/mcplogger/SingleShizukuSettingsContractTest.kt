@@ -6,34 +6,34 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** One ADB Settings submenu, provided exclusively by a Shizuku Binder server. */
+/** One connection submenu for native ADB and Shizuku. */
 class SingleShizukuSettingsContractTest {
     private fun source(path: String): String =
         listOf(File(path), File("../$path")).first { it.isFile }.readText()
 
-    @Test fun onlyOneAdbSettingsEntryAndNoLegacyConnectionSubmenu() {
+    @Test fun onlyOneConnectionSettingsEntry() {
         val nav = source("app/src/main/java/dev/n2k02/mcplogger/LoggerUi.kt")
         val rows = nav.substringAfter("Page.SETTINGS -> Column(").substringBefore("Page.SHIZUKU -> Column(")
-        assertEquals(1, rows.split("SettingsRow(\"ADB\"").size - 1)
+        assertEquals(1, rows.split("SettingsRow(\"Connection\"").size - 1)
         assertFalse(rows.contains("SettingsRow(\"ADB connection\""))
         assertFalse(rows.contains("SettingsRow(\"Shizuku\""))
         assertFalse(rows.contains("Pair, authorize and recover shell UID 2000"))
         assertFalse(rows.contains("Optional privileged diagnostics and ADB fallback"))
         assertTrue(rows.contains("navigateTo(Page.SHIZUKU)"))
-        assertTrue(nav.contains("ShizukuSettingsPage()"))
+        assertTrue(nav.contains("ConnectionSettingsPage()"))
         val navigation = source("app/src/main/java/dev/n2k02/mcplogger/LoggerNavigation.kt")
-        assertTrue(navigation.contains("SHIZUKU(\"ADB\")"))
+        assertTrue(navigation.contains("SHIZUKU(\"Connection\")"))
         assertFalse(navigation.contains("ADB_CONNECTION"))
         assertFalse(File("app/src/main/java/dev/n2k02/mcplogger/AdbHomeSetupCard.kt").exists())
     }
 
-    @Test fun adbPageUsesTheSameVerifiedShizukuSourceAsHome() {
+    @Test fun homeAndSettingsUseVerifiedSelectedShell() {
         val page = source("app/src/main/java/dev/n2k02/mcplogger/ShizukuSettingsPage.kt")
         val home = source("app/src/main/java/dev/n2k02/mcplogger/HomeDashboard.kt")
         val status = source("app/src/main/java/dev/n2k02/mcplogger/ShizukuAccessStatus.kt")
         assertTrue(page.contains("readShizukuAccessStatus()"))
-        assertTrue(home.contains("rememberShizukuAccessStatus()"))
-        assertTrue(home.contains("val verified = shizukuStatus.shellReady"))
+        assertTrue(home.contains("AdbCoordinator.verified.collectAsState()"))
+        assertTrue(home.contains("ConnectionBackend.selected.collectAsState()"))
         assertFalse(home.contains("adb.startsWith("))
         assertTrue(status.contains("Shizuku.pingBinder()"))
         assertTrue(status.contains("Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED"))

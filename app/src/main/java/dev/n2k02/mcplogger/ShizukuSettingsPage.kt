@@ -15,11 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import rikka.shizuku.Shizuku
+import kotlinx.coroutines.launch
 
 /** Identical Shizuku connection screen in N2K02 apps; no cached grant is trusted. */
 @Composable
 fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     val sharedStatus = rememberShizukuAccessStatus()
     // The same live state drives Home and Settings; manual refresh can force
@@ -27,7 +29,8 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     val state = remember(sharedStatus, revision) { readShizukuAccessStatus() }
     val connected = state.serverOnline
     val allowed = state.permissionGranted
-    val ready = state.shellReady
+    val verified by dev.n2k02.mcplogger.adb.AdbCoordinator.verified.collectAsState()
+    val ready = state.shellReady && verified
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Card(
             shape = RoundedCornerShape(28.dp),
@@ -92,7 +95,10 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Get LocalADB · GitHub Releases") }
                 }
-                OutlinedButton(onClick = { revision++ }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = {
+                    revision++
+                    scope.launch { dev.n2k02.mcplogger.adb.AdbCoordinator.connect(context, userInitiated = true) }
+                }, modifier = Modifier.fillMaxWidth()) {
                     Text("Refresh connection status")
                 }
                 Text("Access is granted separately to each app. Status does not guarantee a privileged feature is running.",

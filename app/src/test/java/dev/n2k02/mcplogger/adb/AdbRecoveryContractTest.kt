@@ -24,22 +24,22 @@ class AdbRecoveryContractTest {
         assertTrue(recovery.contains("15, TimeUnit.MINUTES"))
         assertTrue(recovery.contains("scope.coroutineContext.cancelChildren()"))
         assertTrue(recovery.contains("AdbTransport.exec(\"id -u\""))
-        assertFalse(recovery.contains("restoreWirelessAfterReboot"))
+        assertTrue(recovery.contains("SharedAdbHostAdapter.restoreAfterReboot"))
         assertFalse(recovery.contains("NetworkCallback"))
         assertFalse(recovery.contains("connectTls"))
     }
 
-    @Test fun noLocalAdbKeyPairOrTlsTransportRemains() {
+    @Test fun nativeAdbRestoresIdentityWithoutDuplicatingLegacyTransport() {
         val base = File("app/src/main/java/dev/n2k02/mcplogger/adb")
             .takeIf { it.isDirectory } ?: File("../app/src/main/java/dev/n2k02/mcplogger/adb")
-        for (name in listOf("AdbIdentity.kt", "AdbSessionKey.kt", "PairingCodeUiPolicy.kt")) {
+        for (name in listOf("AdbSessionKey.kt", "PairingCodeUiPolicy.kt")) {
             assertFalse(base.resolve(name).exists())
         }
         assertTrue(source("adb/AdbTransport.kt").contains("session.execVerified(command, timeoutMs)"))
         assertFalse(source("adb/AdbCoordinator.kt").contains("disableTcp"))
     }
 
-    @Test fun onlyLiveShizukuStatusIsPublished() {
+    @Test fun liveSelectedBackendStatusIsPublished() {
         val coordinator = source("adb/AdbCoordinator.kt")
         assertTrue(coordinator.contains("verified.value = state.connected"))
         assertTrue(coordinator.contains("ShizukuHostAdapter.shutdown()"))
