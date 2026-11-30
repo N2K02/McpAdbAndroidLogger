@@ -46,14 +46,17 @@ internal object ConnectionResilience {
         }
 
     private suspend fun enableUsb(adb: AdbCore): Boolean =
-        safely { usbEnabled(adb.execVerified(
-            "settings put global adb_enabled 1 && settings get global adb_enabled", 5_000)) } == true
+        safely {
+            if (usbEnabled(adb.execVerified("settings get global adb_enabled", 5_000))) true
+            else usbEnabled(adb.execVerified(
+                "settings put global adb_enabled 1 && settings get global adb_enabled", 5_000))
+        } == true
 
     suspend fun setShield(app: Context, adb: AdbCore, enabled: Boolean): Boolean = mutex.withLock {
         if (!enabled) {
-            prefs(app).edit().putBoolean(SHIELD, false).commit()
-            cancelWatch(app)
-            return@withLock true
+            val saved = prefs(app).edit().putBoolean(SHIELD, false).commit()
+            if (saved) cancelWatch(app)
+            return@withLock saved
         }
         if (!allowed(app) || !adb.state.value.connected || !enableUsb(adb)) return@withLock false
         if (!prefs(app).edit().putBoolean(SHIELD, true).commit()) return@withLock false
