@@ -57,7 +57,11 @@ internal fun ConnectionSettingsPage() {
         }
         if (!switching) when (selected) {
             ConnectionBackend.ADB -> NativeAdbSettings()
-            ConnectionBackend.SHIZUKU -> ShizukuSettingsPage()
+            ConnectionBackend.SHIZUKU -> {
+                ShizukuSettingsPage()
+                Text("ADB pairing and USB debugging resilience for an external Shizuku server are managed by its host (LocalAdb or Shizuku).",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             null -> Text("Confirm a method before granting shell access.")
         }
     }
@@ -87,4 +91,5 @@ private fun NativeAdbSettings() {
     OutlinedButton(onClick = { scope.launch { AdbCoordinator.connect(context, userInitiated = true) } },
         modifier = Modifier.fillMaxWidth()) { Text("Retry ADB connection") }
     AdbConnectionSettingsPage(adb, accessibilityEnabled, openAccessibility)
+    ConnectionResilienceCard(adb, resumeTick)
 }

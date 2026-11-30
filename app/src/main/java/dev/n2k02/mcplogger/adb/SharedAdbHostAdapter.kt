@@ -20,6 +20,9 @@ internal object SharedAdbHostAdapter {
         }
         lateinit var adb: AdbCore
         val hooks = object : AdbHostHooks {
+            override suspend fun onVerifiedShell() {
+                ConnectionResilience.onVerifiedShell(app, adb)
+            }
             override suspend fun onRestoreAfterRestartChanged(enabled: Boolean) {
                 val pkg = app.packageName
                 val granted = app.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") ==
@@ -71,8 +74,7 @@ internal object SharedAdbHostAdapter {
         override fun setEnabled(option: AdbOption, enabled: Boolean) {
             when (option) {
                 AdbOption.WATCHDOG -> {
-                    AdbRecoverySettings.setWatchdog(app, enabled)
-                    if (enabled) RecoveryWork.schedule(app) else RecoveryWork.cancel(app)
+                    AdbRecoveryLifecycle.configureWatchdog(app, enabled)
                 }
                 AdbOption.START_ON_BOOT -> AdbRecoverySettings.setStartOnBoot(app, enabled)
                 else -> p.edit().putBoolean(option.name, enabled).apply()

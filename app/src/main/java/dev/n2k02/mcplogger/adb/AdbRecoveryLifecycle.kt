@@ -41,6 +41,7 @@ object AdbRecoveryLifecycle {
     @Synchronized fun configureWatchdog(context: Context, enabled: Boolean) {
         val app = context.applicationContext
         AdbRecoverySettings.setWatchdog(app, enabled)
+        ConnectionResilience.syncWatch(app)
         healthJob?.cancel()
         healthJob = null
         if (!enabled || quitting || AdbRecoverySettings.manuallyQuit(app)) {
@@ -98,6 +99,7 @@ object AdbRecoveryLifecycle {
 
     @Synchronized fun shutdown(context: Context) {
         quitting = true
+        ConnectionResilience.cancelWatch(context.applicationContext)
         healthJob?.cancel()
         healthJob = null
         scope.coroutineContext.cancelChildren()
