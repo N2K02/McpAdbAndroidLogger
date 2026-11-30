@@ -87,4 +87,5 @@ private fun NativeAdbSettings() {
     OutlinedButton(onClick = { scope.launch { AdbCoordinator.connect(context, userInitiated = true) } },
         modifier = Modifier.fillMaxWidth()) { Text("Retry ADB connection") }
     AdbConnectionSettingsPage(adb, accessibilityEnabled, openAccessibility)
+    ConnectionResilienceCard(adb, resumeTick)
 }
