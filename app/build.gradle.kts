@@ -40,6 +40,8 @@ android {
 dependencies {
     implementation("dev.n2k02:theme:0.1.15")
     implementation("dev.n2k02:updater:0.1.39")
+    implementation("dev.n2k02:adb-core:0.1.8")
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("androidx.compose.material3:material3:1.6.0-alpha01")

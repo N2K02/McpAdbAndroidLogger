@@ -39,13 +39,13 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                     Icon(Icons.Rounded.SettingsInputAntenna, null, modifier = Modifier.size(30.dp),
                         tint = MaterialTheme.colorScheme.primary)
                     Column {
-                        Text("ADB connection", style = MaterialTheme.typography.titleLarge)
+                        Text("Shizuku connection", style = MaterialTheme.typography.titleLarge)
                         Text("Secure shell service", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 StatusBadge(if (ready) "CONNECTED · SHELL READY" else "ACTION REQUIRED", ready)
-                Text(if (ready) "Authorized to use the running ADB service."
-                    else "Connect to LocalADB and approve this application's ADB access.",
+                Text(if (ready) "Authorized to use the running Shizuku service."
+                    else "Start Shizuku or LocalADB and grant this application Shizuku access.",
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -67,6 +67,7 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                 if (!connected) {
                     Button(onClick = {
                         val launch = context.packageManager.getLaunchIntentForPackage("dev.n2k02.localadb")
+                            ?: context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
                         if (launch != null) {
                             context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         } else {
@@ -75,11 +76,11 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                             )
                         }
                         revision++
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Connect via LocalADB") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Open LocalADB / Shizuku") }
                 } else if (!allowed) {
                     Button(onClick = {
                         runCatching { Shizuku.requestPermission(2902) }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Grant ADB access") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Grant Shizuku access") }
                 }
                 if (!allowed) {
                     OutlinedButton(

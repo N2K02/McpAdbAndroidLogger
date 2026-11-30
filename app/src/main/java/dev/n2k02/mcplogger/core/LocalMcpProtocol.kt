@@ -111,7 +111,7 @@ internal object LocalMcpProtocol {
             "Read recent UI frame timing and GPU completion latency (not GPU utilization) for one app",
             "Read CPU plus optional app UI frame timing in a bounded on-demand request",
             "Read decoder/surface lifecycle hints plus separate main-app and Chromium renderer CPU snapshots",
-            "Read bounded Shizuku Binder-backed shell verification and latency, not integrated ADB socket metrics",
+            "Read selected ADB or Shizuku shell verification and latency",
             "Read battery temperature, charge state and estimated per-UID energy since charge on demand",
             "Read RAM, swap and kernel PSI memory stall metrics in a bounded on-demand snapshot",
             "Read currently held partial wakelocks plus per-UID partial hold times since charge",

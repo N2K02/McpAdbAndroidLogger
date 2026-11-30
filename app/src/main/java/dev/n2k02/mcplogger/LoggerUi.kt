@@ -60,6 +60,8 @@ fun LoggerApp(onQuit: () -> Unit) {
     BackHandler(enabled = page != Page.HOME) { navigateBack() }
 
     val context = LocalContext.current
+    val backend by dev.n2k02.mcplogger.adb.ConnectionBackend.selected.collectAsState()
+    LaunchedEffect(backend) { if (backend == null) navigateTo(Page.SHIZUKU) }
     val status by LiveUpdater.controller.status.collectAsState()
     val tunnel by MonitorState.tunnel.collectAsState()
     val foregroundServiceActive by MonitorState.foregroundServiceActive.collectAsState()
@@ -131,7 +133,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                 onLogs = { navigateTo(Page.LOGS) },
                 onAdb = { navigateTo(Page.SHIZUKU) }, onMcp = { navigateTo(Page.BRIDGE) })
             Page.SETTINGS -> Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
-                SettingsRow("ADB", "LocalADB server and permission status",
+                SettingsRow("Connection", "Choose ADB or Shizuku and manage access",
                     Icons.Rounded.SettingsInputAntenna) { navigateTo(Page.SHIZUKU) }
                 SettingsRow("MCP connection", "Local MCP server and secure public tunnel",
                     Icons.Rounded.Cloud) { navigateTo(Page.BRIDGE) }
@@ -143,7 +145,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                     modifier = Modifier.clickable { navigateTo(Page.UPDATES) })
             }
             Page.SHIZUKU -> Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
-                ShizukuSettingsPage()
+                ConnectionSettingsPage()
             }
             Page.BRIDGE -> BridgePage(Modifier.padding(padding))
             Page.MCP_AUDITS -> McpAuditsScreen(Modifier.padding(padding))
