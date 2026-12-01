@@ -38,8 +38,8 @@ android {
     }
 }
 dependencies {
-    implementation("dev.n2k02:theme:0.1.15")
-    implementation("dev.n2k02:updater:0.1.39")
+    implementation("dev.n2k02:theme:0.1.18")
+    implementation("dev.n2k02:updater:0.1.45")
     implementation("dev.n2k02:adb-core:0.1.8")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
@@ -61,7 +61,7 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        check(found["theme"] == "0.1.15" && found["updater"] == "0.1.39") {
+        check(found["theme"] == "0.1.18" && found["updater"] == "0.1.45") {
             "Shared N2K02 theme and updater must be pinned to approved versions"
         }
     }

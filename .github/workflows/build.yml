@@ -54,7 +54,7 @@ jobs:
             { echo "::error::Merged PR head lacks successful build, verify-apk or contract checks"; exit 1; }
   build:
     needs: stable-approval
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && !startsWith(github.event.pull_request.head.ref, 'dependabot/'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
