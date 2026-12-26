@@ -5,9 +5,19 @@ import relay, { allowedMcpPath, validQuickTunnel, McpRoute } from "./worker.mjs"
 
 test("only valid Cloudflare quick tunnel endpoints can be registered", () => {
   assert.equal(validQuickTunnel("https://example-001.trycloudflare.com/mcp"), true);
+  assert.equal(validQuickTunnel("https://example-001.region.trycloudflare.com/mcp"), true);
+  assert.equal(validQuickTunnel("https://one.two.three.trycloudflare.com/mcp"), true);
   for (const url of [
     "https://n2k02.github.io/McpAdbAndroidLogger/mcp",
     "https://attacker.trycloudflare.com.evil.test/mcp",
+    "https://one.two.trycloudflare.com.evil.test/mcp",
+    "https://foo..bar.trycloudflare.com/mcp",
+    "https://-foo.trycloudflare.com/mcp",
+    "https://" + "a".repeat(64) + ".trycloudflare.com/mcp",
+    "https://trycloudflare.com/mcp",
+    "https://one.two.trycloudflare.com/mcp?x=1",
+    "https://one.two.trycloudflare.com:8443/mcp",
+    "https://u:p@one.two.trycloudflare.com/mcp",
     "http://valid.trycloudflare.com/mcp",
     "https://valid.trycloudflare.com:8443/mcp",
     "https://valid.trycloudflare.com/mcp?x=1",
@@ -62,6 +72,31 @@ test("authenticated registration maps a new quick tunnel without changing the st
     assert.equal(data.get("origin").url, "https://" + host + "/mcp");
     assert.ok(data.get("origin").expiresAt > Date.now());
   }
+});
+
+test("worker OAuth renews an existing device using a multi-label quick tunnel without changing its identity", async () => {
+  const id = "00000000-1111-2222-3333-444444444444";
+  const key = id + id;
+  const store = new Map();
+  const env = { DEVICE_TOKEN: "x".repeat(64), MCP_OWNER_KEY: "y".repeat(64),
+    MCP_AUTH_MODE: "worker", MCP_PUBLIC_ORIGIN: "https://stable.workers.dev" };
+  const route = new McpRoute({ storage: { get: async k => store.get(k), put: async (k,v) => store.set(k,v) } }, env);
+  env.MCP_ROUTE = { getByName: () => route };
+  const register = (host, relayKey = key) => relay.fetch(new Request("https://stable.workers.dev/register", {
+    method: "POST", headers: { Authorization: "Bearer " + env.DEVICE_TOKEN, "Content-Type": "application/json" },
+    body: JSON.stringify({ mcpUrl: "https://" + host + "/mcp", device_id: id, relay_key: relayKey, shared: true }),
+  }), env);
+  assert.equal((await register("old.trycloudflare.com")).status, 200);
+  const fresh = await register("new.region.trycloudflare.com");
+  assert.equal(fresh.status, 200);
+  assert.equal((await fresh.json()).auth_mode, "worker");
+  const record = store.get("devices").entries[id];
+  assert.equal(record.url, "https://new.region.trycloudflare.com/mcp");
+  assert.equal(record.relayKey, key);
+  assert.equal(Object.keys(store.get("devices").entries).length, 1);
+  assert.equal((await register("new.region.trycloudflare.com", "1".repeat(72))).status, 403);
+  assert.equal((await register("new.region.trycloudflare.com.evil.test")).status, 400);
+  assert.equal(store.get("devices").entries[id].url, record.url);
 });
 
 test("expired registration fails closed before contacting prior tunnel", async () => {

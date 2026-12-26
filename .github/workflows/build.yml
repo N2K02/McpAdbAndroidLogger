@@ -288,7 +288,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish stable or PR experimental release
-        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'experimental')
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'experimental' || startsWith(github.event.pull_request.head.ref, 'experimental-')))
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

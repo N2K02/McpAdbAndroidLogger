@@ -515,8 +515,12 @@ require verified Shizuku shell UID 2000:
   MCP socket handling now uses a bounded worker queue with capacity for
   independent health requests. The existing once-per-minute stable relay
   heartbeat also triggers a debounced tunnel restart after three successive
-  observations with no Cloudflare edge registration, while retaining the
-  configured URL and credentials. No additional polling loop is introduced.
+  observations with no live Cloudflare tunnel, including a stale edge log state
+  or a stopped supervisor, while retaining the configured URL and credentials.
+  Worker registration failures show a bounded error code and retry without
+  rotating the tunnel merely because the Worker is unavailable. Quit closes
+  the activity, cancels recovery, and shuts down the tunnel and shell; an
+  explicit reopen waits for teardown. No additional polling loop is introduced.
 
 
 

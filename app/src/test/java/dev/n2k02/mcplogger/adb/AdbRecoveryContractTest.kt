@@ -12,7 +12,8 @@ class AdbRecoveryContractTest {
 
     @Test fun foregroundRotationDoesNotResetShizukuQuit() {
         val activity = source("MainActivity.kt")
-        assertTrue(activity.contains("if (savedInstanceState == null) AdbRecoverySettings.markForegroundOpened(this)"))
+        assertTrue(activity.contains("if (savedInstanceState == null)"))
+        assertTrue(activity.contains("if (LogMonitorService.quitLifecycle.requestOpen()) AdbRecoverySettings.markForegroundOpened(this)"))
         val settings = source("adb/AdbRecoverySettings.kt")
         assertTrue(settings.contains("setManuallyQuit(context, false)"))
         assertTrue(settings.contains("getBoolean(\"manual_quit\", false)"))
