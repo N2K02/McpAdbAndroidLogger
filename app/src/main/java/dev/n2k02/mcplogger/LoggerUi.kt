@@ -123,7 +123,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                     onClick = { navigateTo(Page.SETTINGS) },
                     icon = { N2K02UpdateBadgedIcon(status) {
                         Icon(Icons.Rounded.Settings, null) } }, label = { Text("Settings") })
-                NavigationBarItem(selected = false, onClick = { onQuit(); navigateTo(Page.HOME) },
+                NavigationBarItem(selected = false, onClick = onQuit,
                     icon = { Icon(Icons.Rounded.PowerSettingsNew, null) }, label = { Text("Quit") })
             }
         }
@@ -308,6 +308,7 @@ private fun BridgePage(modifier: Modifier) {
                     if (provider == "chatgpt") HorizontalDivider()
                 }
                 Text(if (aiConnections.cloudOAuth) "Server sign-in · badges show recent activity."
+                    else if (!online) "Sign-in status unavailable while offline."
                     else "Phone sign-in · badges show valid local authorizations.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = { showSetup = !showSetup }) {

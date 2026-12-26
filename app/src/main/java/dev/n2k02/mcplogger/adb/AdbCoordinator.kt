@@ -27,7 +27,7 @@ object AdbCoordinator {
                 serviceOwner = true
                 observer?.cancel()
                 observer = scope.launch { session.state.collect { state ->
-                    if (!switching.value && SharedAdbHostAdapter.current() === session) {
+                    if (!switching.value && !AdbRecoverySettings.manuallyQuit(app) && SharedAdbHostAdapter.current() === session) {
                         if (state.phase == dev.n2k02.adb.core.AdbPhase.STOPPED) synchronized(this@AdbCoordinator) { serviceOwner = false }
                         verified.value = state.connected
                         MonitorState.adb.value = if (state.connected) "UID 2000 verified · ADB" else state.message
@@ -40,7 +40,7 @@ object AdbCoordinator {
                 serviceOwner = true
                 observer?.cancel()
                 observer = scope.launch { session.state.collect { state ->
-                    if (!switching.value && ShizukuHostAdapter.current() === session) {
+                    if (!switching.value && !AdbRecoverySettings.manuallyQuit(app) && ShizukuHostAdapter.current() === session) {
                         if (state.phase == dev.n2k02.mcplogger.shizuku.ShizukuPhase.STOPPED) synchronized(this@AdbCoordinator) { serviceOwner = false }
                         verified.value = state.connected
                         MonitorState.adb.value = if (state.connected) "UID 2000 verified · Shizuku" else state.message
@@ -81,6 +81,8 @@ object AdbCoordinator {
                     }
                     null -> false
                 }
+                if (AdbRecoverySettings.manuallyQuit(app))
+                    return@withLock Result.failure(IllegalStateException("Stopped by Quit"))
                 verified.value = connected
                 if (userInitiated) discover(app)
                 check(connected) { "Selected shell is not verified" }

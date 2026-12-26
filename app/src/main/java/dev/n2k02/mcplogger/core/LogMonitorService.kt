@@ -41,6 +41,7 @@ class LogMonitorService : Service() {
         const val CLEAR_DEVICE_LOGCAT = "dev.n2k02.mcplogger.CLEAR_DEVICE_LOGCAT"
         const val LOCAL_STOP = "dev.n2k02.mcplogger.LOCAL_MCP_STOP"
         const val QUIT = "dev.n2k02.mcplogger.QUIT"
+        internal val quitLifecycle = QuitLifecycle()
         private val buffer = LogBuffer()
         private val mcpBuffer = LogBuffer()
         private val resetGate = LogcatResetGate()
@@ -224,6 +225,12 @@ class LogMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Never restart monitoring or the MCP listener while Quit is closing ADB.
         if (quitJob?.isActive == true) return START_NOT_STICKY
+        if (quitLifecycle.quitting && intent?.action != QUIT) return START_NOT_STICKY
+        // Sticky recreation or a heartbeat queued before Quit must never reopen it.
+        if (intent?.action != QUIT && AdbRecoverySettings.manuallyQuit(applicationContext)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         DiagnosticProfileStore.load(applicationContext)
         // Android may restart a sticky foreground service without the original Intent.
         when (intent?.action ?: LOCAL_START) {
@@ -274,20 +281,20 @@ class LogMonitorService : Service() {
             }
             QUIT -> {
                 if (quitJob?.isActive == true) return START_NOT_STICKY
+                quitLifecycle.beginServiceQuit()
+                AdbRecoverySettings.setManuallyQuit(applicationContext, true)
                 dailyPruneJob?.cancel()
                 dailyPruneJob = null
                 stopCapture()
+                cancelIdleLogCleanup()
                 mcpBuffer.clear(resetDedup = true)
                 clear()
-                QuickMcpTunnel.stop()
-                tunnelJob?.cancel()
-                tunnelJob = null
                 relayHeartbeatJob?.cancel()
                 relayHeartbeatJob = null
+                tunnelJob?.cancel()
+                QuickMcpTunnel.stop()
+                tunnelJob = null
                 LocalMcpServer.stop()
-                getSharedPreferences("mcp_logger", MODE_PRIVATE).edit()
-                    .putBoolean("manual_quit", true).apply()
-                AdbRecoverySettings.setManuallyQuit(applicationContext, true)
                 AdbRecoveryLifecycle.shutdown(applicationContext)
                 MonitorState.quit()
                 // Keep the Service alive until ADB socket teardown completes:
@@ -297,6 +304,18 @@ class LogMonitorService : Service() {
                         withContext(NonCancellable) { AdbCoordinator.quit() }
                     } finally {
                         withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            quitJob = null
+                            if (quitLifecycle.finishQuit()) {
+                                // Reopening during asynchronous teardown is a new user action.
+                                AdbRecoverySettings.markForegroundOpened(applicationContext)
+                                AdbRecoveryLifecycle.start(applicationContext)
+                                if (getSharedPreferences("mcp_logger", MODE_PRIVATE)
+                                        .getBoolean("mcp_server_enabled", true)) {
+                                    onStartCommand(Intent(this@LogMonitorService, LogMonitorService::class.java)
+                                        .setAction(LOCAL_START), 0, startId)
+                                    return@withContext
+                                }
+                            }
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             foreground = false
                             MonitorState.foregroundServiceActive.value = false
@@ -314,14 +333,15 @@ class LogMonitorService : Service() {
             LOCAL_STOP -> {
                 // User-requested server stop: tunnel and local MCP go down and stay
                 // down (no auto-start on reopen or boot) until Start server is pressed.
+                getSharedPreferences("mcp_logger", MODE_PRIVATE).edit()
+                    .putBoolean("mcp_server_enabled", false).apply()
+                relayHeartbeatJob?.cancel()
                 QuickMcpTunnel.stop()
                 tunnelJob?.cancel()
                 tunnelJob = null
                 relayHeartbeatJob?.cancel()
                 relayHeartbeatJob = null
                 LocalMcpServer.stop()
-                getSharedPreferences("mcp_logger", MODE_PRIVATE).edit()
-                    .putBoolean("mcp_server_enabled", false).apply()
                 if (!MonitorState.active.value) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     foreground = false
@@ -335,7 +355,7 @@ class LogMonitorService : Service() {
                 getSharedPreferences("mcp_logger", MODE_PRIVATE).edit()
                     .putBoolean("mcp_server_enabled", true).apply()
                 ensureForeground()
-                LocalMcpServer.start(applicationContext)
+                val localStarted = LocalMcpServer.start(applicationContext)
                 val previousTunnel = tunnelJob
                 QuickMcpTunnel.stop()
                 previousTunnel?.cancel()
@@ -343,7 +363,7 @@ class LogMonitorService : Service() {
                     // The old supervisor must release its child process first.
                     previousTunnel?.join()
                     delay(1200)
-                    QuickMcpTunnel.start(applicationContext)
+                    if (localStarted) QuickMcpTunnel.start(applicationContext)
                 }
                 ensureRelayHeartbeat()
             }
@@ -365,8 +385,9 @@ class LogMonitorService : Service() {
                     val started = LocalMcpServer.start(applicationContext)
                     if (started && tunnelJob?.isActive != true) {
                         tunnelJob = scope.launch { QuickMcpTunnel.start(applicationContext) }
-                        ensureRelayHeartbeat()
                     }
+                    // Even a failed listener or an unexpectedly exited supervisor must recover.
+                    ensureRelayHeartbeat()
                 }
                 if (intent?.action == START) {
                     ensureForeground()
@@ -406,22 +427,32 @@ class LogMonitorService : Service() {
             val recovery = QuickMcpTunnel.OfflineHeartbeatGate()
             while (isActive) {
                 delay(60_000L)
+                if (AdbRecoverySettings.manuallyQuit(applicationContext)) break
+                if (!getSharedPreferences("mcp_logger", MODE_PRIVATE)
+                        .getBoolean("mcp_server_enabled", true)) break
                 if (StableMcpRelay.publicMcpUrl(applicationContext) != null) {
-                    val renewed = QuickMcpTunnel.refreshStableRelay(applicationContext)
-                    if (!renewed && MonitorState.tunnel.value == "Public MCP connected")
-                        MonitorState.tunnel.value = "Stable relay unavailable"
-                    if (renewed && MonitorState.tunnel.value == "Stable relay unavailable")
-                        MonitorState.tunnel.value = "Public MCP connected"
-                    // A cloudflared process can survive while all its edge
-                    // connections are lost. Reuse this existing heartbeat to
-                    // perform one debounced restart with the SAME saved URL.
-                    // Never restart if the edge is live but the Worker failed.
-                    if (recovery.onHeartbeat(QuickMcpTunnel.isEdgeConnected()) &&
-                        tunnelJob?.isActive == true) {
-                        startService(Intent(this@LogMonitorService,
-                            LogMonitorService::class.java).apply {
-                            action = TUNNEL_RESTART
-                        })
+                    val health = try {
+                        QuickMcpTunnel.refreshStableRelay(applicationContext)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        MonitorState.error("Relay heartbeat: " + error.javaClass.simpleName)
+                        QuickMcpTunnel.RelayHealth.EDGE_UNAVAILABLE
+                    }
+                    // Worker registration errors alone do not imply an edge failure.
+                    val edgeHealthy = health.edgeHealthy
+                    if (recovery.onHeartbeat(edgeHealthy)) {
+                        withContext(Dispatchers.Main.immediate) {
+                            // Do not enqueue work behind a user's Stop or Quit.
+                            if (!AdbRecoverySettings.manuallyQuit(applicationContext) &&
+                                getSharedPreferences("mcp_logger", MODE_PRIVATE)
+                                    .getBoolean("mcp_server_enabled", true)) {
+                                onStartCommand(Intent(this@LogMonitorService,
+                                    LogMonitorService::class.java).apply {
+                                    action = TUNNEL_RESTART
+                                }, 0, 0)
+                            }
+                        }
                     }
                 }
             }

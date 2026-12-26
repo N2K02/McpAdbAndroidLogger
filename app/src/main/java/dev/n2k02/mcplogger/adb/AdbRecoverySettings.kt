@@ -30,6 +30,11 @@ object AdbRecoverySettings {
     fun markForegroundOpened(context: Context) {
         val boot = bootCount(context)
         if (boot >= 0) p(context).edit().putInt("adb_last_opened_boot", boot).apply()
+        if (manuallyQuit(context)) {
+            // Native ADB core persists its own stopped flag on Quit. Reopen is explicit.
+            context.applicationContext.getSharedPreferences("mcp_logger_native_adb", Context.MODE_PRIVATE)
+                .edit().putBoolean("stopped", false).commit()
+        }
         setManuallyQuit(context, false)
     }
 

@@ -28,6 +28,18 @@ class QuickMcpTunnelTest {
         assertTrue(t.connected)
     }
 
+    @Test fun unregisteredIsNotMisreadAsRegistered() {
+        val t = tracker("INF Registered tunnel connection connIndex=0",
+            "INF Registered tunnel connection connIndex=1")
+        t.onLine("INF Unregistered tunnel connection connIndex=0")
+        assertTrue(t.connected)
+        t.onLine("INF Unregistered tunnel connection connIndex=1")
+        assertFalse(t.connected)
+        val offline = tracker("INF Unregistered tunnel connection connIndex=0")
+        assertFalse(offline.everRegistered)
+        assertFalse(offline.connected)
+    }
+
     @Test fun unrelatedErrorTextIsIgnored() {
         val t = tracker("INF Registered tunnel connection connIndex=0")
         assertFalse(t.onLine("INF Some message mentioning an error string"))
@@ -53,7 +65,7 @@ class QuickMcpTunnelTest {
         fun read(p: String) = listOf(File(root + p), File("../$root$p")).first { it.isFile }.readText()
         val tunnel = read("core/QuickMcpTunnel.kt")
         assertTrue(tunnel.contains("noBackupFilesDir"))
-        assertTrue(tunnel.contains("if (reg.confirmed) MonitorState.publicMcpUrl.value ="))
+        assertTrue(tunnel.contains("if (!stopped && reg.confirmed) MonitorState.publicMcpUrl.value ="))
         assertTrue(tunnel.contains("StableMcpRelay.publicMcpUrl(context).orEmpty()"))
         assertTrue(tunnel.contains("MonitorState.publicMcpUrl.value = stable.orEmpty()"))
         assertFalse(tunnel.contains("MonitorState.publicMcpUrl.value = stable ?: reg.mcpUrl"))
@@ -88,13 +100,29 @@ class QuickMcpTunnelTest {
         assertTrue(gate.onHeartbeat(edgeLive = false))
     }
 
+    @Test fun healthyEdgeWithWorkerFailureDoesNotRestartButSilentEdgeLossDoes() {
+        val gate = QuickMcpTunnel.OfflineHeartbeatGate()
+        repeat(5) { assertFalse(gate.onHeartbeat(QuickMcpTunnel.RelayHealth.RELAY_UNAVAILABLE.edgeHealthy)) }
+        assertFalse(gate.onHeartbeat(QuickMcpTunnel.RelayHealth.EDGE_UNAVAILABLE.edgeHealthy))
+        assertFalse(gate.onHeartbeat(QuickMcpTunnel.RelayHealth.EDGE_UNAVAILABLE.edgeHealthy))
+        assertTrue(gate.onHeartbeat(QuickMcpTunnel.RelayHealth.EDGE_UNAVAILABLE.edgeHealthy))
+        assertFalse(gate.onHeartbeat(QuickMcpTunnel.RelayHealth.CONNECTED.edgeHealthy))
+    }
+
+    @Test fun workerRegistrationErrorDistinguishesAuthFromTransientFailure() {
+        assertTrue(StableMcpRelay.registrationFailure(401).contains("access key"))
+        assertTrue(StableMcpRelay.registrationFailure(403).contains("device registration rejected"))
+        assertEquals("HTTP 429 · retrying", StableMcpRelay.registrationFailure(429))
+        assertEquals("HTTP 503 · retrying", StableMcpRelay.registrationFailure(503))
+    }
+
     @Test fun stalledTunnelRecoveryIsDebouncedAndPreservesRegistration() {
         val root = "app/src/main/java/dev/n2k02/mcplogger/core/"
         fun file(name: String) = listOf(File(root + name), File("../" + root + name))
             .first { it.isFile }.readText()
         val service = file("LogMonitorService.kt")
         val tunnel = file("QuickMcpTunnel.kt")
-        assertTrue(service.contains("recovery.onHeartbeat(QuickMcpTunnel.isEdgeConnected())"))
+        assertTrue(service.contains("recovery.onHeartbeat(edgeHealthy)"))
         assertTrue(service.contains("action = TUNNEL_RESTART"))
         assertTrue(tunnel.contains("fun isEdgeConnected(): Boolean = edgeConnected"))
         assertTrue(service.contains("delay(60_000L)"))

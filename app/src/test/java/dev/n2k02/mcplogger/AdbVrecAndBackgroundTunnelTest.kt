@@ -66,7 +66,7 @@ class AdbVrecAndBackgroundTunnelTest {
 
     @Test fun tunnelSupervisionDoesNotDependOnUiVisibility() {
         val tunnel = read(src + "core/QuickMcpTunnel.kt")
-        assertTrue(tunnel.contains("while (!stopped)"))
+        assertTrue(tunnel.contains("while (!stopped && isActive)"))
         assertTrue(tunnel.contains("delay(backoff)"))
         assertTrue(tunnel.contains("ConnectionTracker"))
         assertTrue(tunnel.contains("reg.confirmed"))
