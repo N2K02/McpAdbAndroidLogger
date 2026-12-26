@@ -1,7 +1,9 @@
 package dev.n2k02.mcplogger.core
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -33,8 +35,24 @@ object QuickMcpTunnel {
     @Volatile private var starting = false
     @Volatile private var stopped = false
     @Volatile private var config: File? = null
+    // Invalidate results from a request that was in flight during Stop/restart.
+    private var edgeGeneration = 0L
+    private val publicationLock = Any()
     /** True only after cloudflared reports an active edge registration. */
     fun isEdgeConnected(): Boolean = edgeConnected
+
+    internal enum class RelayHealth(val edgeHealthy: Boolean) {
+        EDGE_UNAVAILABLE(false), RELAY_UNAVAILABLE(true), CONNECTED(true)
+    }
+
+    private fun setEdge(connected: Boolean) = synchronized(lock) {
+        if (edgeConnected != connected) edgeGeneration++
+        edgeConnected = connected && !stopped
+    }
+
+    private fun setStatus(message: String) = synchronized(lock) {
+        if (!stopped) MonitorState.tunnel.value = message
+    }
 
     /**
      * Reuse the existing once-per-minute route heartbeat to recover a stalled
@@ -91,10 +109,6 @@ object QuickMcpTunnel {
         fun onLine(line: String): Boolean {
             val index = Regex("connIndex=(\\d+)").find(line)?.groupValues?.get(1) ?: "0"
             return when {
-                line.contains("Registered tunnel connection", true) ||
-                    line.contains("Connection registered", true) -> {
-                    live.add(index); everRegistered = true; true
-                }
                 line.contains("Unauthorized", true) ||
                     line.contains("Invalid tunnel secret", true) ||
                     line.contains("tunnel not found", true) ||
@@ -106,6 +120,10 @@ object QuickMcpTunnel {
                     line.contains("Serve tunnel error", true) ||
                     line.contains("Retrying connection", true) -> {
                     live.remove(index); true
+                }
+                line.contains("Registered tunnel connection", true) ||
+                    line.contains("Connection registered", true) -> {
+                    live.add(index); everRegistered = true; true
                 }
                 else -> false
             }
@@ -119,8 +137,12 @@ object QuickMcpTunnel {
 
     private fun save(context: Context, r: Registration) {
         val f = savedFile(context)
-        f.writeText(r.toJson())
-        ownerOnly(f)
+        val staged = File(f.parentFile, f.name + ".tmp")
+        try {
+            staged.writeText(r.toJson())
+            ownerOnly(staged)
+            check(staged.renameTo(f)) { "Could not save tunnel registration" }
+        } finally { staged.delete() }
     }
 
     /** Forget the saved URL; the next start registers a new one. */
@@ -146,26 +168,27 @@ object QuickMcpTunnel {
             starting = true
             stopped = false
         }
-        edgeConnected = false
-        MonitorState.tunnel.value = "Starting secure tunnel..."
-        MonitorState.publicMcpUrl.value = StableMcpRelay.publicMcpUrl(context).orEmpty()
+        setEdge(false)
+        setStatus("Starting secure tunnel...")
+        synchronized(lock) {
+            if (!stopped) MonitorState.publicMcpUrl.value = StableMcpRelay.publicMcpUrl(context).orEmpty()
+        }
         var backoff = 2_000L
         var failuresWithoutRegistration = 0
         try {
             check(LocalMcpServer.PORT == 8765)
             val binary = File(context.applicationInfo.nativeLibraryDir, "libcloudflared.so")
             if (!binary.exists() || !binary.canExecute()) {
-                MonitorState.tunnel.value =
-                    "Tunnel binary unavailable on this CPU; local MCP works on localhost"
+                setStatus("Tunnel binary unavailable on this CPU; local MCP works on localhost")
                 return@withContext
             }
-            while (!stopped) {
-                edgeConnected = false
+            while (!stopped && isActive) {
+                setEdge(false)
                 val tracker = ConnectionTracker()
                 try {
                     var reg = loadSaved(context)
                     if (reg == null) {
-                        MonitorState.tunnel.value = "Requesting a new public URL..."
+                        setStatus("Requesting a new public URL...")
                         val r = register()
                         reg = Registration(r.getString("id"), r.getString("secret"),
                             r.getString("account_tag"), r.getString("hostname"), false)
@@ -174,19 +197,26 @@ object QuickMcpTunnel {
                     }
                     // A URL already confirmed earlier is stable: keep showing it while
                     // cloudflared reconnects so the connector settings stay valid.
-                    if (reg.confirmed) MonitorState.publicMcpUrl.value =
-                        StableMcpRelay.publicMcpUrl(context).orEmpty()
+                    synchronized(lock) {
+                        if (!stopped && reg.confirmed) MonitorState.publicMcpUrl.value =
+                            StableMcpRelay.publicMcpUrl(context).orEmpty()
+                    }
                     runOnce(context, binary, reg, tracker)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     if (stopped) break
+                    MonitorState.error("Tunnel attempt: " + e.javaClass.simpleName)
                 }
                 if (stopped) break
                 if (tracker.rejected) {
                     // Cloudflare dropped the saved quick tunnel; issue a new URL.
                     forget(context)
-                    MonitorState.publicMcpUrl.value =
-                        StableMcpRelay.publicMcpUrl(context).orEmpty()
-                    MonitorState.tunnel.value = "Saved URL expired; requesting a new one..."
+                    synchronized(lock) {
+                        if (!stopped) MonitorState.publicMcpUrl.value =
+                            StableMcpRelay.publicMcpUrl(context).orEmpty()
+                    }
+                    setStatus("Saved URL expired; requesting a new one...")
                     backoff = 2_000L
                     continue
                 }
@@ -198,23 +228,29 @@ object QuickMcpTunnel {
                     forget(context)
                     failuresWithoutRegistration = 0
                 }
-                MonitorState.tunnel.value = "Tunnel is reconnecting"
+                setStatus("Tunnel is reconnecting")
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(60_000L)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            if (!stopped) {
-                MonitorState.publicMcpUrl.value = ""
-                MonitorState.tunnel.value = "Tunnel unavailable; local MCP still works"
+            synchronized(lock) {
+                if (!stopped) {
+                    MonitorState.publicMcpUrl.value = ""
+                    MonitorState.tunnel.value = "Tunnel unavailable; local MCP still works"
+                }
             }
         } finally {
             synchronized(lock) {
-                process?.destroyForcibly()
+                runCatching { process?.destroyForcibly() }
                 process = null
+                edgeConnected = false
+                edgeGeneration++
+                config?.delete()
+                config = null
                 starting = false
             }
-            config?.delete()
-            config = null
         }
     }
 
@@ -262,7 +298,7 @@ object QuickMcpTunnel {
         }
         try {
             if (stopped) return
-            MonitorState.tunnel.value = "Connecting to Cloudflare..."
+            setStatus("Connecting to Cloudflare...")
             var confirmed = reg.confirmed
             running.inputStream.bufferedReader().use { reader ->
             while (!stopped) {
@@ -270,34 +306,35 @@ object QuickMcpTunnel {
                 // No tokens or logs are forwarded into status text.
                 if (!tracker.onLine(line)) continue
                 if (tracker.connected) {
-                    edgeConnected = true
+                    setEdge(true)
                     if (!confirmed) {
                         confirmed = true
                         save(context, reg.copy(confirmed = true))
                     }
                     val stable = StableMcpRelay.publicMcpUrl(context)
-                    val published = stable != null && StableMcpRelay.publish(context, reg.mcpUrl)
+                    val published = stable != null && renew(context, reg) == RelayHealth.CONNECTED
                     // Do not expose a rotating Quick Tunnel URL as a second public
                     // endpoint. OAuth always uses the single configured Worker issuer.
-                    MonitorState.publicMcpUrl.value = stable.orEmpty()
-                    MonitorState.tunnel.value = when {
-                        stable == null -> "Permanent endpoint not configured"
-                        published -> "Public MCP connected"
-                        else -> "Stable relay unavailable"
+                    synchronized(lock) {
+                        if (!stopped && edgeConnected) {
+                            MonitorState.publicMcpUrl.value = stable.orEmpty()
+                            if (stable == null) MonitorState.tunnel.value = "Permanent endpoint not configured"
+                            else if (published) MonitorState.tunnel.value = "Public MCP connected"
+                        }
                     }
                 } else if (tracker.rejected) {
-                    edgeConnected = false
+                    setEdge(false)
                     running.destroyForcibly()
                     break
                 } else {
-                    edgeConnected = false
-                    MonitorState.tunnel.value = "Tunnel is reconnecting"
+                    setEdge(false)
+                    setStatus("Tunnel is reconnecting")
                 }
             }
             }
         } finally {
             // Exceptions during publication or reading must not leak cloudflared.
-            edgeConnected = false
+            setEdge(false)
             runCatching { running.destroyForcibly() }
             runCatching { running.waitFor(2, TimeUnit.SECONDS) }
             runCatching { running.outputStream.close() }
@@ -328,26 +365,75 @@ object QuickMcpTunnel {
         }
     }
 
-    /** Refresh a short-lived Worker route only while the current cloudflared edge is live. */
-    fun refreshStableRelay(context: Context): Boolean {
-        if (!edgeConnected || StableMcpRelay.publicMcpUrl(context) == null) {
-            // Explicit state checks avoid renewing stale registrations after shutdown.
-            // A missing stable configuration means no heartbeat is needed.
-            return false
-        }
-        val registration = loadSaved(context)?.takeIf { it.confirmed } ?: return false
-        return StableMcpRelay.publish(context, registration.mcpUrl)
+    /** Check the actual Quick Tunnel, not just a historic log line. No credentials
+     * or device data are sent to this public, constant-response health endpoint. */
+    private fun originReachable(registration: Registration): Boolean {
+        val connection = (URL(registration.mcpUrl.removeSuffix("/mcp") + "/health")
+            .openConnection() as HttpURLConnection)
+        return try {
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.instanceFollowRedirects = false
+            if (connection.responseCode != 200) false else {
+                val reply = connection.inputStream.bufferedReader().use { reader ->
+                    val chars = CharArray(256)
+                    var used = 0
+                    while (used < chars.size) {
+                        val read = reader.read(chars, used, chars.size - used)
+                        if (read < 0) break
+                        used += read
+                    }
+                    JSONObject(String(chars, 0, used))
+                }
+                reply.optString("service") == "mcp-adb-logger" && reply.optString("status") == "ok"
+            }
+        } catch (_: Exception) { false }
+        finally { connection.disconnect() }
     }
 
-    fun stop() {
-        edgeConnected = false
-        synchronized(lock) {
-            stopped = true
-            process?.destroyForcibly()
-            process = null
+    private fun currentGeneration(): Long? = synchronized(lock) {
+        edgeGeneration.takeIf { !stopped && edgeConnected }
+    }
+
+    private fun renew(context: Context, registration: Registration,
+                      generation: Long? = currentGeneration()): RelayHealth = synchronized(publicationLock) publish@ {
+        fun current(): Boolean = synchronized(lock) { !stopped && edgeConnected && generation == edgeGeneration }
+        if (!current()) return@publish RelayHealth.EDGE_UNAVAILABLE
+        val reachable = runCatching { originReachable(registration) }.getOrDefault(false)
+        val result = when {
+            !current() || !reachable -> RelayHealth.EDGE_UNAVAILABLE
+            runCatching { StableMcpRelay.publish(context, registration.mcpUrl, ::current) }.getOrDefault(false) -> RelayHealth.CONNECTED
+            else -> RelayHealth.RELAY_UNAVAILABLE
         }
+        synchronized(lock) status@ {
+            if (!current()) return@status RelayHealth.EDGE_UNAVAILABLE
+            MonitorState.tunnel.value = when (result) {
+                RelayHealth.EDGE_UNAVAILABLE -> "Tunnel is reconnecting"
+                RelayHealth.RELAY_UNAVAILABLE -> "Stable relay unavailable" +
+                    StableMcpRelay.failureDetail.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                RelayHealth.CONNECTED -> "Public MCP connected"
+            }
+            result
+        }
+    }
+
+    /** Refresh a short-lived Worker route only when the current origin responds. */
+    internal fun refreshStableRelay(context: Context): RelayHealth {
+        val generation = currentGeneration() ?: return RelayHealth.EDGE_UNAVAILABLE
+        if (StableMcpRelay.publicMcpUrl(context) == null) return RelayHealth.EDGE_UNAVAILABLE
+        val registration = loadSaved(context)?.takeIf { it.confirmed } ?: return RelayHealth.EDGE_UNAVAILABLE
+        return renew(context, registration, generation)
+    }
+
+    fun stop() = synchronized(lock) {
+        stopped = true
+        edgeGeneration++
+        edgeConnected = false
+        runCatching { process?.destroyForcibly() }
+        process = null
         config?.delete()
         MonitorState.publicMcpUrl.value = ""
         MonitorState.tunnel.value = "Stopped"
+        StableMcpRelay.clearConnectorStatus()
     }
 }

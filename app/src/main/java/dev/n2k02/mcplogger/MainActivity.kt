@@ -23,11 +23,14 @@ class MainActivity : ComponentActivity() {
         LiveUpdater.init(this)
         BridgeClient.initialize(this)
         // Configuration recreation is not a new user request to undo Quit.
-        if (savedInstanceState == null) AdbRecoverySettings.markForegroundOpened(this)
-        AdbRecoveryLifecycle.start(this)
+        if (savedInstanceState == null) {
+            if (LogMonitorService.quitLifecycle.requestOpen()) AdbRecoverySettings.markForegroundOpened(this)
+        }
+        val opening = !LogMonitorService.quitLifecycle.quitting
+        if (opening) AdbRecoveryLifecycle.start(this)
         // User-launched foreground activity may start the foreground service.
         // Local MCP stays available until Quit.
-        if (!getSharedPreferences("mcp_logger", MODE_PRIVATE).getBoolean("manual_quit", false) &&
+        if (opening && !getSharedPreferences("mcp_logger", MODE_PRIVATE).getBoolean("manual_quit", false) &&
             getSharedPreferences("mcp_logger", MODE_PRIVATE).getBoolean("mcp_server_enabled", true)) {
             runCatching {
                 ContextCompat.startForegroundService(this,
@@ -36,20 +39,22 @@ class MainActivity : ComponentActivity() {
             }.onFailure { MonitorState.error("Local MCP startup: " + it.javaClass.simpleName) }
         }
         lifecycleScope.launch {
-            if (!getSharedPreferences("mcp_logger", MODE_PRIVATE).getBoolean("manual_quit", false))
+            if (opening && !getSharedPreferences("mcp_logger", MODE_PRIVATE).getBoolean("manual_quit", false))
                 AdbCoordinator.connect(this@MainActivity)
         }
         setContent {
             N2K02Theme { LoggerApp(
                 onQuit = {
-                    startService(Intent(this, LogMonitorService::class.java)
-                        .setAction(LogMonitorService.QUIT))
-                    // Only the foreground Service owns transport teardown and
-                    // awaits completion before stopping. Activity work can be
-                    // cancelled on screen exit.
+                    // Persist intent before dispatch so queued recovery cannot undo Quit.
+                    LogMonitorService.quitLifecycle.requestQuit()
                     AdbRecoverySettings.setManuallyQuit(this, true)
+                    AdbCoordinator.verified.value = false
                     AdbRecoveryLifecycle.shutdown(this)
                     MonitorState.quit()
+                    // The Service owns the asynchronous transport teardown even after UI exit.
+                    startService(Intent(this, LogMonitorService::class.java)
+                        .setAction(LogMonitorService.QUIT))
+                    finishAndRemoveTask()
                 }
             ) }
         }

@@ -34,7 +34,7 @@ class LocalMcpSecurityContractTest {
         // A rotating Quick Tunnel hostname is never shown as a user-visible URL.
         // The permanent Worker issuer stays the same throughout reconnections.
         assertTrue(src.contains("MonitorState.publicMcpUrl.value = StableMcpRelay.publicMcpUrl(context).orEmpty()"))
-        assertTrue(src.contains("if (reg.confirmed) MonitorState.publicMcpUrl.value ="))
+        assertTrue(src.contains("if (!stopped && reg.confirmed) MonitorState.publicMcpUrl.value ="))
         val connected = src.substringAfter("if (tracker.connected) {")
             .substringBefore("} else if (tracker.rejected)")
         assertTrue(connected.contains("MonitorState.publicMcpUrl.value = stable.orEmpty()"))

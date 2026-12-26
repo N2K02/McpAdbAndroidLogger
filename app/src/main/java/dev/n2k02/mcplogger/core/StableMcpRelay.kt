@@ -21,6 +21,8 @@ object StableMcpRelay {
     private const val DEVICE_KEY = "stable_relay_device_key"
     private val connectorStatus = MutableStateFlow(McpConnectorStatus.unknown)
     internal val connectors = connectorStatus.asStateFlow()
+    @Volatile internal var failureDetail = ""
+        private set
     internal fun clearConnectorStatus() { connectorStatus.value = McpConnectorStatus.unknown }
 
     /** A GitHub Pages website is NOT an MCP proxy. Only a deployed Worker works. */
@@ -66,11 +68,19 @@ object StableMcpRelay {
         return true
     }
 
+    internal fun registrationFailure(code: Int): String = when (code) {
+        401 -> "HTTP 401 · check server access key"
+        403 -> "HTTP 403 · device registration rejected"
+        429 -> "HTTP 429 · retrying"
+        else -> "HTTP $code · retrying"
+    }
+
     /**
      * Fail closed if the Worker cannot be updated; never claim the stable URL
      * is online when it may point to an old tunnel on another device.
      */
-    fun publish(context: Context, quickUrl: String): Boolean {
+    fun publish(context: Context, quickUrl: String, current: () -> Boolean = { true }): Boolean {
+        if (!current()) return false
         val publicUrl = publicMcpUrl(context) ?: return false
         val quick = runCatching { URI(quickUrl) }.getOrNull() ?: return false
         if (quick.scheme != "https" || quick.rawPath != "/mcp" ||
@@ -92,8 +102,11 @@ object StableMcpRelay {
                 // Retain the wire field for compatibility with earlier experimental Workers.
                 .put("shared", true).toString()
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            if (connection.responseCode != 200) {
-                clearConnectorStatus()
+            val code = connection.responseCode
+            if (!current()) return false
+            if (code != 200) {
+                failureDetail = registrationFailure(code)
+                MonitorState.error("Relay registration: HTTP $code")
                 false
             } else {
                 val registration = JSONObject(connection.inputStream.bufferedReader().use { reader ->
@@ -107,10 +120,19 @@ object StableMcpRelay {
                     require(used <= 512)
                     String(chars, 0, used)
                 })
-                connectorStatus.value = McpConnectorStatus.from(registration)
-                registration.optBoolean("ok", false)
+                if (!current()) return false
+                val ok = registration.optBoolean("ok", false)
+                if (ok) connectorStatus.value = McpConnectorStatus.from(registration)
+                failureDetail = if (ok) "" else "Invalid registration response"
+                ok
             }
-        } catch (_: Exception) { clearConnectorStatus(); false }
+        } catch (error: Exception) {
+            if (current()) {
+                failureDetail = error.javaClass.simpleName
+                MonitorState.error("Relay registration: " + failureDetail)
+            }
+            false
+        }
         finally { connection.disconnect() }
     }
 }
