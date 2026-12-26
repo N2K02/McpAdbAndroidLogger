@@ -63,3 +63,4 @@ print("Signed APK still hosts authenticated local MCP after Android Home backgro
 PY
 adb forward --remove tcp:18765
 echo 'Signed minified APK: 3 successful cold launches plus background foreground-service MCP smoke test'
+python3 .github/scripts/ui_tour.py "$PACKAGE" .github/scripts/ui_tour.txt

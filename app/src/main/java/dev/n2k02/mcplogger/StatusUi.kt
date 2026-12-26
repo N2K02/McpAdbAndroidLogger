@@ -40,12 +40,13 @@ internal fun localMcpTone(status: String) = when {
 
 internal fun tunnelTone(status: String) = when {
     status == "Public MCP connected" -> Tone.GOOD
-    status.contains("reconnect", true) || status.contains("connect", true) ||
-        status.contains("starting", true) || status.contains("request", true) -> Tone.BUSY
-    status == "Stopped" || status == "Off" || status.isBlank() -> Tone.BAD
+    status.contains("reconnect", true) -> Tone.BUSY
+    // Before "connect": a lost connection must not read as one being made.
     status.contains("unavailable", true) || status.contains("disconnected", true) ||
         status.contains("not configured", true) || status.contains("offline", true) ||
         status.contains("expired", true) || status.contains("stopped", true) -> Tone.BAD
+    status.contains("connect", true) || status.contains("starting", true) ||
+        status.contains("request", true) -> Tone.BUSY
     else -> Tone.BAD
 }
 

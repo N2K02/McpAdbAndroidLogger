@@ -104,6 +104,8 @@ class CompactLogcatScreenTest {
         assertTrue(service.contains("LogCaptureStats(dayStartMs = today)"))
         assertTrue(service.contains("LogDayPolicy.nextMidnight(now)"))
         assertTrue(service.contains("mcpBuffer.add(parsed, null, null)"))
+        assertTrue("Idle remote rows are released too", service.contains("scheduleMcpIdleCleanup()"))
+        assertTrue(service.contains("if (!readLock.tryLock())"))
     }
 
     @Test fun performanceSnapshotsAreBoundedAndDoNotRedrawLogRowsRepeatedly() {

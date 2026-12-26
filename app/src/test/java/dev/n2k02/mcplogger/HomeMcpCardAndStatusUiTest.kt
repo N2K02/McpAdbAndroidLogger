@@ -51,6 +51,8 @@ class HomeMcpCardAndStatusUiTest {
         assertEquals(Tone.BUSY, tunnelTone("Connecting to Cloudflare..."))
         assertEquals(Tone.BAD, tunnelTone("Tunnel unavailable; local MCP still works"))
         assertEquals(Tone.BAD, tunnelTone("Stopped"))
+        assertEquals("A lost connection is not a connecting one", Tone.BAD, tunnelTone("Tunnel disconnected"))
+        assertEquals(Tone.BUSY, tunnelTone("Disconnected; reconnecting"))
         assertEquals(Tone.BAD, tunnelTone("Off"))
         assertEquals(Tone.BAD, tunnelTone("Permanent endpoint not configured"))
     }

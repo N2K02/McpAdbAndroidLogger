@@ -92,7 +92,9 @@ const json = (value, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { ...NO_CACHE, "Content-Type": "application/json" },
 });
 const rpc = (id, result) => json({ jsonrpc: "2.0", id, result });
-const toolResult = value => ({ content: [{ type: "text", text: JSON.stringify(value) }], isError: false });
+// People read tool answers in their AI app, so the text is indented. Clients parse it the same way.
+const readable = value => JSON.stringify(value, null, 2);
+const toolResult = value => ({ content: [{ type: "text", text: readable(value) }], isError: false });
 const rpcError = (id, code, message) => json({ jsonrpc: "2.0", id, error: { code, message } });
 const toolError = (id, message) => rpcError(id, -32602, message);
 const safeText = value => typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 80) : "";
@@ -282,7 +284,7 @@ export class McpRoute {
       if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
           payload.device_id !== target.device_id) return null;
       // Preserve the diagnostic output and error status, but bind its attribution to the verified route.
-      item.text = JSON.stringify({ ...payload, ...identity(target), connection_verified: true });
+      item.text = readable({ ...payload, ...identity(target), connection_verified: true });
       return reply;
     } catch { return null; }
   }
@@ -305,7 +307,7 @@ export class McpRoute {
         if (Array.isArray(status.mcp_tool_names) && !status.mcp_tool_names.includes("list_devices")) {
           status.mcp_tool_names.push("list_devices"); status.mcp_tool_count = status.mcp_tool_names.length;
         }
-        item.text = JSON.stringify(status);
+        item.text = readable(status);
       } catch { return reply; }
     }
     return json(data);

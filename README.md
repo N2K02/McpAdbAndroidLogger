@@ -30,8 +30,8 @@ See [Release channels and cleanup policy](docs/RELEASE_CHANNELS.md) for the roll
 
 ## Components
 
-- **Android app:** Material 3 Expressive via `dev.n2k02:theme:0.1.14`, mRadio-style navigation, Logs, settings and Quit.
-- **In-app updater:** `dev.n2k02:updater:0.1.38`, Shizuku-scoped stable/experimental channels, shared update UI and signer validation.
+- **Android app:** Material 3 Expressive via `dev.n2k02:theme:0.1.18`, mRadio-style navigation, Logs, settings and Quit.
+- **In-app updater:** `dev.n2k02:updater:0.1.45`, Shizuku-scoped stable/experimental channels, shared update UI and signer validation.
 - **Privileged shell:** external Shizuku service and its authorized Binder-backed shell. This app's Shizuku variant does **not** embed an ADB pairing/TCP transport.
 - **Logcat:** on-demand bounded snapshots through Shizuku shell access (no continuous polling), LogFox-inspired parsing, package/UID filtering and crash/ANR detection; read-only.
 - **MCP gateway:** outbound HTTPS ingestion and authenticated Streamable HTTP MCP server. The gateway cannot execute device commands.
@@ -198,6 +198,12 @@ snapshot, then use its app, severity, time, text, tag or PID filters. The
 Copy or export redacted TXT, JSON or ZIP (TXT + JSON) through Android's
 document picker. Custom diagnostic tag profiles can be saved/deleted locally,
 and MCP agents can list/use those profiles but cannot edit them.
+
+After each search a **smart summary** appears above the rows: crashes, frozen apps and errors that
+keep repeating, with a plain explanation where the cause is well known. Tap one to see its rows. It
+works entirely on the phone, reads nothing extra and sends nothing. Errors that repeat on three
+different days are learned as this phone's normal noise and left out; only numbers are remembered,
+never log text.
 
 **Audits** is the second root destination. The app-private audit journal
 remains available locally, but MCP agents cannot request audit history.
