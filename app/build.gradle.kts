@@ -38,9 +38,9 @@ android {
     }
 }
 dependencies {
-    implementation("dev.n2k02:theme:0.1.15")
-    implementation("dev.n2k02:updater:0.1.39")
-    implementation("dev.n2k02:adb-core:0.1.8")
+    implementation("dev.n2k02:theme:0.1.18")
+    implementation("dev.n2k02:updater:0.1.45")
+    implementation("dev.n2k02:adb-core:0.1.10")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
@@ -52,7 +52,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.bouncycastle:bcprov-jdk15to18:1.87")
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.87")
-    implementation("org.conscrypt:conscrypt-android:2.9.0")
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
 }
