@@ -3,10 +3,12 @@ package dev.n2k02.mcplogger
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -31,9 +33,10 @@ internal fun ConnectionSettingsPage() {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Connection method", style = MaterialTheme.typography.titleMedium)
                 ConnectionBackend.entries.forEach { backend ->
-                    Row {
-                        RadioButton(selected = pending == backend, enabled = !switching,
-                            onClick = { pending = backend })
+                    Row(Modifier.fillMaxWidth().selectable(selected = pending == backend,
+                        enabled = !switching, role = Role.RadioButton, onClick = { pending = backend })) {
+                        RadioButton(selected = pending == backend, enabled = !switching, onClick = null,
+                            modifier = Modifier.padding(12.dp))
                         Column(Modifier.padding(top = 8.dp)) {
                             Text(backend.title)
                             Text(if (backend == ConnectionBackend.ADB) "Android Wireless debugging"

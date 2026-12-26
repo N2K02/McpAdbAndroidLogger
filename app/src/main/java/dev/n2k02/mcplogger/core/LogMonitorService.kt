@@ -57,6 +57,21 @@ class LogMonitorService : Service() {
                 }
             }
         }
+        /** Remote reads keep their rows only for follow-up questions; idle memory goes back. */
+        private val mcpIdleCleanup = object : Runnable {
+            override fun run() {
+                // Never empty the buffer between a running read's add and its snapshot.
+                if (!readLock.tryLock()) {
+                    idleHandler.postDelayed(this, IDLE_CACHE_MILLIS)
+                    return
+                }
+                try { mcpBuffer.clear(resetDedup = true) } finally { readLock.unlock() }
+            }
+        }
+        private fun scheduleMcpIdleCleanup() {
+            idleHandler.removeCallbacks(mcpIdleCleanup)
+            idleHandler.postDelayed(mcpIdleCleanup, IDLE_CACHE_MILLIS)
+        }
         private fun cancelIdleLogCleanup() = idleHandler.removeCallbacks(idleCleanup)
         private fun scheduleIdleLogCleanup() {
             cancelIdleLogCleanup()
@@ -105,6 +120,7 @@ class LogMonitorService : Service() {
             if (origin == LogReadOrigin.MANUAL) cancelIdleLogCleanup()
             if (origin == LogReadOrigin.MANUAL) rotateDay(System.currentTimeMillis())
             val readGeneration = resetGate.generation()
+            val deviceGeneration = resetGate.deviceGeneration()
             if (origin == LogReadOrigin.MANUAL) {
                 MonitorState.logReadOrigin.value = origin
                 MonitorState.active.value = true
@@ -128,7 +144,7 @@ class LogMonitorService : Service() {
                 if (origin == LogReadOrigin.MCP) {
                     // Keep every remote query outside the manual viewer, counters
                     // and cache. Preserve MCP cursor IDs in its own bounded buffer.
-                    val accepted = resetGate.applyIfCurrent(readGeneration) {
+                    val accepted = resetGate.applyUnlessDeviceCleared(deviceGeneration) {
                         val today = LogDayPolicy.dayStart(scannedAt)
                         if (mcpDayStart != today) {
                             mcpBuffer.clear(resetDedup = true)
@@ -137,6 +153,7 @@ class LogMonitorService : Service() {
                         mcpBuffer.add(parsed, null, null)
                         MonitorState.registerMcpRead()
                     }
+                    scheduleMcpIdleCleanup()
                     if (accepted) mcpBuffer.snapshot(0, 2000) else emptyList()
                 } else {
                     val accepted = resetGate.applyIfCurrent(readGeneration) {
@@ -287,6 +304,7 @@ class LogMonitorService : Service() {
                 dailyPruneJob = null
                 stopCapture()
                 cancelIdleLogCleanup()
+                idleHandler.removeCallbacks(mcpIdleCleanup)
                 mcpBuffer.clear(resetDedup = true)
                 clear()
                 relayHeartbeatJob?.cancel()

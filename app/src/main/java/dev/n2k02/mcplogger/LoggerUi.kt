@@ -78,7 +78,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                                 Page.SHIZUKU -> Icons.Rounded.SettingsInputAntenna
                                 Page.BRIDGE -> Icons.Rounded.Cloud
                                 Page.MCP_AUDITS -> Icons.Rounded.ManageSearch
-                                Page.LOGS -> Icons.Rounded.List
+                                Page.LOGS -> Icons.Rounded.Terminal
                                 Page.UPDATES -> Icons.Rounded.SystemUpdate
                             }, null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))

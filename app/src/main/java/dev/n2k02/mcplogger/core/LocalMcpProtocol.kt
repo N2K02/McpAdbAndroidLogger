@@ -96,7 +96,14 @@ internal object LocalMcpProtocol {
 
     internal fun toolResult(body: Any, failed: Boolean): JSONObject =
         JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text")
-            .put("text", body.toString()))).put("isError", failed)
+            .put("text", readable(body)))).put("isError", failed)
+
+    /** Indented, because people read tool answers in their AI app. */
+    private fun readable(body: Any): String = when (body) {
+        is JSONObject -> body.toString(2)
+        is JSONArray -> body.toString(2)
+        else -> body.toString()
+    }
 
     private fun toolList(): JSONArray {
         val toolNames = names

@@ -15,6 +15,18 @@ class LogcatResetGateTest {
         assertTrue(restored)
     }
 
+    @Test fun clearingTheLocalViewerNeverDropsAnMcpReadButADeviceClearDoes() {
+        val gate = LogcatResetGate()
+        val started = gate.deviceGeneration()
+        gate.reset { }
+        assertTrue(gate.applyUnlessDeviceCleared(started) { })
+        assertTrue(gate.beginDeviceClear { })
+        assertFalse(gate.applyUnlessDeviceCleared(gate.deviceGeneration()) { fail("Clearing") })
+        gate.finishDeviceClear { }
+        assertFalse(gate.applyUnlessDeviceCleared(started) { fail("Stale") })
+        assertTrue(gate.applyUnlessDeviceCleared(gate.deviceGeneration()) { })
+    }
+
     @Test fun systemClearBlocksReadsEvenWhileAdbCommandIsRunning() {
         val gate = LogcatResetGate()
         val previous = gate.generation()

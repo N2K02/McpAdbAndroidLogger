@@ -255,6 +255,15 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash .github/scripts/smoke-release-launch.sh
 
+      - name: Keep the page screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-tour
+          retention-days: 7
+          path: ui-tour/
+          if-no-files-found: ignore
+
       # When the minified APK crashes, identify the exact R8 method before
       # rewriting app logic. Keep this diagnostic available even on failure.
       - name: Decode R8 crash method
