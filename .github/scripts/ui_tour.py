@@ -54,6 +54,13 @@ def tap(node):
     time.sleep(1)
 
 
+def scroll():
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    x = str(width // 2)
+    adb("shell", "input", "swipe", x, str(height * 2 // 3), x, str(height * 3 // 8), "300")
+    time.sleep(1)
+
+
 def main():
     package, steps = sys.argv[1], pathlib.Path(sys.argv[2]).read_text().splitlines()
     out = pathlib.Path("ui-tour")
@@ -75,7 +82,13 @@ def main():
         action, _, value = line.partition(" ")
         print(line, flush=True)
         if action in ("tap", "expect"):
-            node = wait_for(value)
+            node = wait_for(value, 5)
+            for _ in range(5):
+                if node is not None:
+                    break
+                # It may be further down the page.
+                scroll()
+                node = find(value)
             if node is None:
                 fail(f"'{value}' not found")
             if action == "tap":

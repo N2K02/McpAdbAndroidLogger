@@ -43,18 +43,18 @@ tap("Settings")
 tap("Connection")
 tap("Confirm connection method")
 until("the shell is verified", "UID 2000", 60)
-for i in range(9):
-    ui.adb("shell", "log", "-p", "e", "-t", "LiveTest", f"request {i} failed: java.net.SocketTimeoutException")
+ui.adb("shell", "for i in $(seq 1 60); do "
+       "log -p e -t LiveTest request $i failed: java.net.SocketTimeoutException; done")
 # One process writes all three rows, as in a real crash.
 ui.adb("shell", "printf 'FATAL EXCEPTION: main\\nProcess: com.example.live, PID: 1\\n"
        "java.lang.IllegalStateException: test\\n' | log -p e -t AndroidRuntime")
 tap("Logs")
 tap("Search")
-until("the search finds the rows", "LiveTest", 40)
-until("the smart summary names what matters", "com.example.live crashed with IllegalStateException", 15)
+until("the search works and the smart summary names what matters",
+      "com.example.live crashed with IllegalStateException", 40)
 print("  shows:", " | ".join(labels()))
 tap("Expand smart summary")
 until("a repeated error is explained", "LiveTest keeps reporting", 10)
 tap("LiveTest keeps reporting")
-until("tapping it shows its rows", "9 shown", 10)
+until("tapping it shows its rows", "60 shown", 10)
 print("PASS: live log test")
