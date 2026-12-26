@@ -6,12 +6,22 @@ package dev.n2k02.mcplogger.core
  */
 internal class LogcatResetGate {
     private var epoch = 0L
+    private var deviceEpoch = 0L
     private var clearing = false
 
     @Synchronized fun generation(): Long = epoch
 
     @Synchronized fun applyIfCurrent(expected: Long, block: () -> Unit): Boolean {
         if (clearing || epoch != expected) return false
+        block()
+        return true
+    }
+
+    /** For MCP reads: only a device-wide clear makes them stale, never the local viewer's reset. */
+    @Synchronized fun deviceGeneration(): Long = deviceEpoch
+
+    @Synchronized fun applyUnlessDeviceCleared(expected: Long, block: () -> Unit): Boolean {
+        if (clearing || deviceEpoch != expected) return false
         block()
         return true
     }
@@ -25,6 +35,7 @@ internal class LogcatResetGate {
         if (clearing) return false
         clearing = true
         epoch++
+        deviceEpoch++
         block()
         return true
     }
@@ -32,6 +43,7 @@ internal class LogcatResetGate {
     @Synchronized fun finishDeviceClear(block: () -> Unit) {
         try {
             epoch++
+            deviceEpoch++
             block()
         } finally {
             clearing = false

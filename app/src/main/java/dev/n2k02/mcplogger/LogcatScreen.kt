@@ -304,7 +304,7 @@ internal fun LogcatScreen(modifier: Modifier = Modifier) {
     if (clearConfirmation) {
         AlertDialog(onDismissRequest = { clearConfirmation = false },
             title = { Text("Clear captured Logcat?") },
-            text = { Text("Discard the current in-memory logs. New entries appear only after another manual or MCP request. This does not erase Android's system log buffer.") },
+            text = { Text("Discard the current in-memory logs. New entries appear only after another search. This does not erase Android's system log buffer.") },
             confirmButton = {
                 TextButton(onClick = {
                     LogMonitorService.clear()
@@ -494,6 +494,7 @@ internal fun LogcatScreen(modifier: Modifier = Modifier) {
                         Text(feedback, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(horizontal = 12.dp))
+                    SmartLogSummary(logs) { query -> update(LogViewPolicy.reset().copy(search = query)) }
                     HorizontalDivider()
                     if (filtered.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp), contentAlignment = Alignment.Center) {
@@ -505,7 +506,7 @@ internal fun LogcatScreen(modifier: Modifier = Modifier) {
                         Text(if (logs.isEmpty()) "No captured Logcat entries yet"
                             else "No entries match these filters",
                             style = MaterialTheme.typography.titleSmall)
-                        Text(if (logs.isEmpty()) "Refresh logs here or request them via MCP after ADB is authorized."
+                        Text(if (logs.isEmpty()) "Tap Search once shell access is verified. Logs read through MCP stay out of this list."
                             else "Change the search or open Filters to refine results.",
                             style = MaterialTheme.typography.bodySmall)
                     }

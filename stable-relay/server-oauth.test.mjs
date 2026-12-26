@@ -327,7 +327,9 @@ test("discovery checks real reachability and rejects misattributed log responses
   mode="online";
   list=JSON.parse((await get("list_devices")).result.content[0].text).devices;
   assert.ok(list.every(d=>d.connection_verified));
-  const log=JSON.parse((await get("get_live_logs",{device_id:idA})).result.content[0].text);
+  const logText=(await get("get_live_logs",{device_id:idA})).result.content[0].text;
+  assert.match(logText,/^\{\n  "/);
+  const log=JSON.parse(logText);
   assert.equal(log.device_id,idA);assert.equal(log.device_name,"Pixel");assert.equal(log.data[0].message,"test log");
   mode="wrong";
   assert.match((await get("get_live_logs",{device_id:idA})).error.message,/identity/);

@@ -1,40 +1,21 @@
 package dev.n2k02.mcplogger
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.n2k02.mcplogger.core.BridgeClient
 import dev.n2k02.mcplogger.core.MonitorState
 import dev.n2k02.mcplogger.core.LogMonitorService
 import dev.n2k02.mcplogger.core.LogDayPolicy
 import dev.n2k02.mcplogger.core.LogCaptureStats
-import dev.n2k02.mcplogger.core.LogReadOrigin
-import dev.n2k02.mcplogger.core.PerformanceDiagnostics
-import dev.n2k02.mcplogger.core.DeviceDiagnostics
-import dev.n2k02.mcplogger.core.LocalMcpProtocol
-import org.json.JSONObject
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.distinctUntilChanged
 import java.text.DateFormat
 import java.util.Date
 
@@ -199,84 +180,4 @@ private fun HomeConnectionTile(title: String, subtitle: String,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-}
-
-@Composable
-private fun StatMetric(label: String, value: String, modifier: Modifier, tone: Tone) {
-    val t = tone.colors()
-    Surface(modifier = modifier, shape = MaterialTheme.shapes.large,
-        color = t.container, contentColor = t.content) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 64.dp)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth())
-            Text(label, style = MaterialTheme.typography.labelMedium,
-                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        }
-    }
-}
-
-/** Compact clickable navigation row with a state-derived status pill. */
-@Composable
-private fun HomeStatusCard(icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String, subtitle: String, badge: HomeBadge,
-    sourceBadge: HomeBadge? = null, onClick: () -> Unit) {
-    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(21.dp))
-            Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.width(5.dp))
-            if (sourceBadge != null) {
-                StatusBadge(sourceBadge.label, sourceBadge.tone)
-                Spacer(Modifier.width(4.dp))
-            }
-            StatusBadge(badge.label, badge.tone)
-            Icon(Icons.Rounded.ChevronRight, contentDescription = "Open " + title,
-                modifier = Modifier.size(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun ReadOnlyCopyField(label: String, value: String, copyEnabled: Boolean,
-    copyDescription: String, onCopy: () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)) {
-        Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value, style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            IconButton(onClick = onCopy, enabled = copyEnabled) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = copyDescription)
-            }
-        }
-    }
-}
-
-/** Sensitive values are flagged so Android hides them from clipboard previews. */
-private fun copyText(context: Context, label: String, value: String, sensitive: Boolean): String {
-    if (value.isBlank()) return ""
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val clip = ClipData.newPlainText(label, value)
-    if (sensitive && Build.VERSION.SDK_INT >= 33) {
-        clip.description.extras = (clip.description.extras ?: android.os.PersistableBundle()).apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        }
-    }
-    clipboard.setPrimaryClip(clip)
-    return if (sensitive) "$label copied. Clear the clipboard after use." else "$label copied."
 }
