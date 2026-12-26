@@ -93,7 +93,8 @@ object QuickMcpTunnel {
     }
 
     internal fun validHostname(hostname: String) =
-        hostname.endsWith(".trycloudflare.com") && hostname.matches(Regex("[a-zA-Z0-9.-]+"))
+        hostname.length <= 253 && hostname.matches(Regex(
+            "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+trycloudflare\\.com", RegexOption.IGNORE_CASE))
 
     /**
      * Tracks cloudflared's HA connections by connIndex. One failing connection must

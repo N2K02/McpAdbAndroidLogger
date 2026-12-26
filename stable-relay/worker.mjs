@@ -19,7 +19,8 @@ export function validQuickTunnel(value) {
   try {
     const url = new URL(value);
     return url.protocol === "https:" &&
-      /^[a-z0-9-]+\.trycloudflare\.com$/i.test(url.hostname) &&
+      url.hostname.length <= 253 &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+trycloudflare\.com$/i.test(url.hostname) &&
       url.pathname === "/mcp" && !url.search && !url.hash &&
       !url.username && !url.password && !url.port;
   } catch { return false; }
