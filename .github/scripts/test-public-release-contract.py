@@ -34,6 +34,16 @@ class PublicReleaseContract(unittest.TestCase):
             self.assertTrue('RELEASE_TRACK:' in t or re.search(r'(make_latest: true|--latest[)\s])', t))
 
 
+    def test_experimental_publish_requires_own_repository_and_explicit_branch(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        publish = build.split('name: Publish stable or PR experimental release', 1)[1]
+        condition = publish.split('if: ', 1)[1].splitlines()[0]
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", condition)
+        self.assertIn("github.event.pull_request.head.ref == 'experimental'", condition)
+        self.assertIn("startsWith(github.event.pull_request.head.ref, 'experimental-')", condition)
+        self.assertIn("github.event_name == 'push'", condition)
+        self.assertNotIn('dependabot', condition)
+
     def test_shizuku_only_direct_release_channels(self):
         workflows = ROOT / '.github/workflows'
         build = (workflows / 'build.yml').read_text()
