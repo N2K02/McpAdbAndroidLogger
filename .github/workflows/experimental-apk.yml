@@ -25,7 +25,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.0'
           cache-read-only: true
@@ -52,6 +52,12 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
+          # Only the plugin download is retried. Tests, lint and the build run once.
+          for wait in 20 40 0; do
+            ./gradlew --no-daemon help && break
+            [ "$wait" != 0 ] || { echo "::error::Gradle plugins could not be downloaded"; exit 1; }
+            sleep "$wait"
+          done
           ./gradlew --no-daemon :app:verifySharedLibraries :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
           test -s app/build/outputs/apk/debug/app-debug.apk
       - name: Upload verified experimental debug APK
