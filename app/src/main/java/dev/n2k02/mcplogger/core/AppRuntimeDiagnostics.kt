@@ -16,6 +16,8 @@ internal object AppRuntimeDiagnostics {
     private const val PROCESS_COMMAND = "ps -A -o PID,UID,NAME | head -n 1500"
     private val spaces = Regex("\\s+")
     private val androidPermission = Regex("android\\.permission\\.[A-Za-z0-9_.]+")
+    private val versionCodePattern = Regex("""^\s*versionCode=(\d{1,18})\b""")
+    private val versionNamePattern = Regex("""^\s*versionName=([A-Za-z0-9][A-Za-z0-9._+-]{0,63})\s*$""")
     private val grantPattern = Regex(
         """(android\.permission\.[A-Za-z0-9_.]+):\s+granted=(true|false)""")
 
@@ -104,7 +106,14 @@ internal object AppRuntimeDiagnostics {
         }
         val grants = JSONArray()
         var denied = 0
+        // The active package comes first; a replaced system copy may follow.
+        var versionCode: Long? = null
+        var versionName: String? = null
         for (line in packageDump.lineSequence().take(5000)) {
+            if (versionCode == null)
+                versionCode = versionCodePattern.find(line)?.groupValues?.get(1)?.toLongOrNull()
+            if (versionName == null)
+                versionName = versionNamePattern.find(line)?.groupValues?.get(1)
             val match = grantPattern.find(line) ?: continue
             val permission = match.groupValues[1]
             if (!androidPermission.matches(permission)) continue
@@ -116,6 +125,8 @@ internal object AppRuntimeDiagnostics {
             }
         }
         return JSONObject().put("package_name", pkg)
+            .put("version_name", versionName ?: JSONObject.NULL)
+            .put("version_code", versionCode ?: JSONObject.NULL)
             .put("process_status", if (pidCount > 0) "running" else "not_visible_or_stopped")
             .put("process_count", pidCount)
             .put("returned_process_count", rows.length())

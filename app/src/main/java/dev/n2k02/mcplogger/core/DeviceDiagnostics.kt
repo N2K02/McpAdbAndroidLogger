@@ -17,6 +17,8 @@ import kotlin.math.round
  */
 internal object DeviceDiagnostics {
     private const val TIMEOUT_MS = 15_000L
+    // Light apps sit far below the big consumers: a short list would hide them.
+    private const val MAX_POWER_ROWS = 100
     private const val BATTERY_COMMAND = "dumpsys battery"
     private const val MEMORY_COMMAND = "cat /proc/meminfo; echo __MCP_PSI__; cat /proc/pressure/memory 2>&1"
     // Keep aggregate 'awl' records: newer Android versions emit these per-UID
@@ -66,9 +68,14 @@ internal object DeviceDiagnostics {
         withContext(Dispatchers.Default) {
             val state = parseBattery(raw)
             val checkin = parseCheckin(stats)
-            state.put("estimated_power_since_charge", powerList(checkin, 20))
+            state.put("estimated_power_since_charge", powerList(checkin.estimatedMah, checkin, MAX_POWER_ROWS))
+                .put("estimated_power_uid_total", checkin.estimatedMah.count { it.value > 0.0 })
                 .put("power_status", powerEstimateStatus(checkin))
-                .put("notes", "Battery power estimates are cumulative since charging, not current per-app watts. " +
+                .put("on_battery_ms_since_charge", checkin.batteryRealtimeMs ?: JSONObject.NULL)
+                .put("screen_off_ms_since_charge", checkin.screenOffRealtimeMs ?: JSONObject.NULL)
+                .put("statistics_started_at", checkin.startClockMs ?: JSONObject.NULL)
+                .put("notes", "Battery power figures are Android's own estimates, cumulative since charging, " +
+                    "not current per-app watts. Compare them with on_battery_ms_since_charge. " +
                     "The owner of a shared Android UID cannot always be uniquely attributed.")
         }.put("taken_at", System.currentTimeMillis())
     }
@@ -242,11 +249,12 @@ internal object DeviceDiagnostics {
                     if (millis in 0..1_000_000_000_000L)
                         locks[uid] = (locks[uid] ?: 0L) + millis
                 }
-                "pwi" -> if (p[2] == "l" && p.size >= 7 && p[4] == "uid") {
-                    val id = p[5].toIntOrNull() ?: continue
-                    val mah = p[6].toDoubleOrNull() ?: continue
-                    if (id > 0 && mah.isFinite() && mah >= 0 && mah < 1e7)
-                        estimated[id] = mah
+                // AOSP dumpCheckinLocked: version,UID,l,pwi,uid,mAh,hidden(0|1),
+                // screen_mAh,proportional_mAh. The app is the row's own UID column.
+                "pwi" -> if (p[2] == "l" && p[4] == "uid" && p.size >= 6) {
+                    val mah = p[5].toDoubleOrNull() ?: continue
+                    if (uid > 0 && mah.isFinite() && mah >= 0 && mah < 1e7)
+                        estimated[uid] = mah
                 }
                 "bt" -> if (p[2] == "l" && uid == 0 && p.size >= 12) {
                     // Checkin fields: startCount, batteryRealtime, batteryUptime,
@@ -266,11 +274,13 @@ internal object DeviceDiagnostics {
     private fun label(uid: Int, stats: BatteryStats): String =
         stats.packages[uid] ?: "uid:$uid"
 
-    private fun powerList(stats: BatteryStats, limit: Int): JSONArray = JSONArray().apply {
-        stats.estimatedMah.entries.sortedByDescending { it.value }.take(limit).forEach { (uid, mah) ->
-            put(JSONObject().put("uid", uid).put("package_or_uid", label(uid, stats))
-                .put("estimated_mah_since_charge", rounded(mah)))
-        }
+    internal fun powerList(estimates: Map<Int, Double>, stats: BatteryStats, limit: Int,
+                           field: String = "estimated_mah_since_charge"): JSONArray = JSONArray().apply {
+        estimates.entries.filter { it.value > 0.0 }.sortedByDescending { it.value }
+            .take(limit).forEach { (uid, mah) ->
+                put(JSONObject().put("uid", uid).put("package_or_uid", label(uid, stats))
+                    .put(field, roundedMah(mah)))
+            }
     }
 
     /** A held wake lock is not proof of a CPU-spinning app or total CPU usage. */
@@ -327,6 +337,10 @@ internal object DeviceDiagnostics {
                 .put("package_or_uid", label(uid, end))
                 .put("partial_hold_ms_delta", ms))
         }
+        // Estimates can be re-attributed between reads: only growth is reported.
+        val power = end.estimatedMah.mapValues { (uid, mah) ->
+            mah - (start.estimatedMah[uid] ?: 0.0)
+        }
         val off = if (start.screenOffRealtimeMs != null && end.screenOffRealtimeMs != null)
             (end.screenOffRealtimeMs - start.screenOffRealtimeMs).coerceAtLeast(0)
         else null
@@ -334,11 +348,18 @@ internal object DeviceDiagnostics {
             .put("elapsed_ms", elapsedMs)
             .put("screen_off_ms_delta", off ?: JSONObject.NULL)
             .put("wakelock_deltas", rows)
+            .put("estimated_power_deltas", powerList(power, end, limit.coerceIn(1, 50),
+                "estimated_mah_delta"))
             .put("notes", "Two on-demand cumulative counter reads; no background sampling. " +
                 "The screen-off duration is reported by Android batterystats, not inferred " +
                 "from an assumed idle interval. Overlapping lock times can exceed elapsed time. " +
-                "A missing screen-off counter is unavailable, not zero.")
+                "A missing screen-off counter is unavailable, not zero. Power deltas are " +
+                "Android's estimates for the whole interval, any screen-on time included, " +
+                "and are only meaningful with the phone unplugged throughout.")
     }
 
     private fun rounded(value: Double): Double = round(value * 10.0) / 10.0
+
+    /** Three decimals: a well-behaved app uses well under 0.1 mAh, which is not zero. */
+    private fun roundedMah(value: Double): Double = round(value * 1000.0) / 1000.0
 }

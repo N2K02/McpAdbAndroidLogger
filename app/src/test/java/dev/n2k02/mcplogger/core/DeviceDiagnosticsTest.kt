@@ -21,8 +21,9 @@ class DeviceDiagnosticsTest {
         9,10123,l,wl,SENSITIVE_WAKELOCK_NAME,0,f,0,5000,p,4,0,w,0
         9,10123,l,wl,OTHER_PRIVATE_TAG,0,f,0,3000,p,1,0,w,0
         9,10124,l,wl,tag,0,f,0,2000,p,2,0,w,0
-        9,0,l,pwi,uid,10123,15.25
-        9,0,l,pwi,uid,10124,5.5
+        9,0,l,pwi,scrn,310,0,0,0
+        9,10123,l,pwi,uid,15.25,0,9.1,15.9
+        9,10124,l,pwi,uid,5.5,0,0,5.7
         ignored
     """.trimIndent()
 
@@ -33,6 +34,55 @@ class DeviceDiagnosticsTest {
             baseline.copy(estimatedMah = emptyMap())))
         assertEquals("no_positive_estimates", DeviceDiagnostics.powerEstimateStatus(
             baseline.copy(estimatedMah = mapOf(10123 to 0.0))))
+    }
+
+    @Test fun powerRowsBelongToTheUidColumnAndKeepSmallAmounts() {
+        val parsed = DeviceDiagnostics.parseCheckin("""
+            9,0,i,uid,10422,com.example.player
+            9,0,i,uid,10386,com.example.meter
+            9,0,l,bt,3,25200000,9000000,30000000,12000000,1793000000000,18000000,2000000
+            9,0,l,pwi,scrn,565,0,0,0
+            9,0,l,pwi,cpu,239,1,0,0
+            9,1000,l,pwi,uid,338,1,0,0
+            9,10422,l,pwi,uid,162,0,40.1,171
+            9,10386,l,pwi,uid,0.0312,0,0,0.0330
+            9,10999,l,pwi,uid,0,0,0,0
+            9,10500,l,pwi,uid,NaN,0,0,0
+            9,10501,l,pwi,uid,-4,0,0,0
+            9,10502,l,pwi,uid
+        """.trimIndent())
+        assertEquals(mapOf(1000 to 338.0, 10422 to 162.0, 10386 to 0.0312, 10999 to 0.0),
+            parsed.estimatedMah)
+        // Amounts must never be mistaken for app IDs, nor the hidden flag for mAh.
+        assertNull(parsed.estimatedMah[162])
+        assertNull(parsed.estimatedMah[338])
+        assertNull(parsed.estimatedMah[565])
+        assertEquals(25_200_000L, parsed.batteryRealtimeMs)
+        assertEquals(1_793_000_000_000L, parsed.startClockMs)
+
+        val rows = DeviceDiagnostics.powerList(parsed.estimatedMah, parsed, 100)
+        assertEquals(3, rows.length()) // zero rows are left out
+        assertEquals("com.example.player", rows.getJSONObject(1).getString("package_or_uid"))
+        assertEquals(162.0, rows.getJSONObject(1).getDouble("estimated_mah_since_charge"), 0.0001)
+        assertEquals("com.example.meter", rows.getJSONObject(2).getString("package_or_uid"))
+        assertEquals(0.031, rows.getJSONObject(2).getDouble("estimated_mah_since_charge"), 0.0001)
+        assertEquals(1, DeviceDiagnostics.powerList(parsed.estimatedMah, parsed, 1).length())
+    }
+
+    @Test fun screenOffComparisonReportsPowerUsedSinceTheBaseline() {
+        val start = DeviceDiagnostics.parseCheckin(checkinStart)
+        val end = DeviceDiagnostics.parseCheckin(checkinStart
+            .replace("uid,15.25", "uid,15.75").replace("uid,5.5,", "uid,5.4,") +
+            "\n9,10130,l,pwi,uid,0.02,0,0,0.02")
+        val rows = DeviceDiagnostics.screenOffDelta(start, end, 3_600_000L)
+            .getJSONArray("estimated_power_deltas")
+        assertEquals(2, rows.length()) // a lowered estimate is not reported as use
+        assertEquals("com.example.worker", rows.getJSONObject(0).getString("package_or_uid"))
+        assertEquals(0.5, rows.getJSONObject(0).getDouble("estimated_mah_delta"), 0.0001)
+        assertEquals(10130, rows.getJSONObject(1).getInt("uid"))
+        assertEquals(0.02, rows.getJSONObject(1).getDouble("estimated_mah_delta"), 0.0001)
+        assertEquals(0, DeviceDiagnostics.screenOffDelta(start, start, 1000L)
+            .getJSONArray("estimated_power_deltas").length())
     }
 
     @Test fun batteryStateParsesNumericalFactsButNotSensitiveStrings() {
