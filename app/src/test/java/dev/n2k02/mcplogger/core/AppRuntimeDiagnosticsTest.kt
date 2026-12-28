@@ -36,6 +36,28 @@ class AppRuntimeDiagnosticsTest {
         assertFalse(out.contains("com.example.target2"))
     }
 
+    @Test fun installedVersionComesFromTheActivePackageNotAReplacedSystemCopy() {
+        val dump = """
+            Packages:
+              Package [com.example.target] (1a2b3c):
+                versionCode=1070 minSdk=26 targetSdk=37
+                versionName=10.7
+            Hidden system packages:
+              Package [com.example.target] (4d5e6f):
+                versionCode=990 minSdk=26 targetSdk=36
+                versionName=9.9
+        """.trimIndent()
+        val result = AppRuntimeDiagnostics.summarize(name, "", "", dump)
+        assertEquals("10.7", result.getString("version_name"))
+        assertEquals(1070L, result.getLong("version_code"))
+        // Unknown stays unknown, and free text is not passed on as a version.
+        val odd = AppRuntimeDiagnostics.summarize(name, "", "",
+            "    versionName=1.0 private build note\n    versionCode=none")
+        assertTrue(odd.isNull("version_name"))
+        assertTrue(odd.isNull("version_code"))
+        assertTrue(AppRuntimeDiagnostics.summarize(name, "", "", "").isNull("version_name"))
+    }
+
     @Test fun processListTruncationDoesNotUnderreportMatches() {
         val ps = (1..40).joinToString("\n") { index ->
             "${1000 + index} u0_a123 com.example.target:worker$index"

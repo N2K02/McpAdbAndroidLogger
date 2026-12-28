@@ -443,7 +443,8 @@ require verified Shizuku shell UID 2000:
 
 - get_cpu_usage: already implemented; a single bounded top process sample.
 - get_battery_diagnostics: battery level, charging state, temperature and
-  available per-UID estimated mAh **since the last charge**. These estimates
+  available per-UID estimated mAh **since the last charge**, with the time on
+  battery and with the screen off that they cover. These estimates
   are not current electrical power or guaranteed individual-app attribution.
 - get_memory_pressure: /proc/meminfo RAM and swap plus Linux memory PSI
   10/60/300-second stall percentages when accessible.
@@ -455,9 +456,10 @@ require verified Shizuku shell UID 2000:
 - get_screen_off_baseline: explicit in-memory counter snapshot. Turn off the
   screen after invoking it. **No timer, sampler or wakelock is started.**
 - get_screen_off_report: explicit second read showing the delta in the
-  system-reported screen-off time and the largest per-UID partial wakelock
-  hold deltas. Durations can overlap and exceed elapsed time. Counters
-  that reset are reported as unavailable, not as zero.
+  system-reported screen-off time, the largest per-UID partial wakelock
+  hold deltas and the estimated mAh each UID used since the baseline. Keep
+  the phone unplugged throughout. Durations can overlap and exceed elapsed
+  time. Counters that reset are reported as unavailable, not as zero.
 - get_surfaceflinger_layers: one bounded `dumpsys SurfaceFlinger --list`
   snapshot, matched against actual installed Android packages to return
   **per-package layer counts only**. The raw layer/window names can include
