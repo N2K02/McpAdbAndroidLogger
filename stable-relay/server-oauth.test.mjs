@@ -169,8 +169,8 @@ test("same OAuth token reaches only the named phone and is not sent to either ph
   const code = new URL(approved.headers.get("Location")).searchParams.get("code");
   const { access_token: token } = await (await exchange(f, pending, code)).json();
   const a = "a".repeat(72), b = "b".repeat(72);
-  assert.deepEqual(await (await f.register(idA, "Pixel", "pixel", a)).json(), { ok: true, auth_mode: "worker", connectors: [] });
-  assert.deepEqual(await (await f.register(idB, "Huawei P80", "huawei", b)).json(), { ok: true, auth_mode: "worker", connectors: [] });
+  assert.deepEqual(await (await f.register(idA, "Pixel", "pixel", a)).json(), { ok: true, auth_mode: "worker", connectors: [], route_ttl_ms: 1_800_000 });
+  assert.deepEqual(await (await f.register(idB, "Huawei P80", "huawei", b)).json(), { ok: true, auth_mode: "worker", connectors: [], route_ttl_ms: 1_800_000 });
   assert.equal(f.states.get("devices").primary, null);
   const hits = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {

@@ -22,6 +22,9 @@ class AdbRecoveryContractTest {
     @Test fun recoveryVerifiesUidAndDoesNotStartWirelessDebugging() {
         val recovery = source("adb/AdbRecoveryLifecycle.kt")
         assertTrue(recovery.contains("delay(120_000)"))
+        // A working shell is checked rarely; losing it still starts recovery at once.
+        assertTrue(recovery.contains("AdbCoordinator.verified.first { !it }"))
+        assertEquals(10 * 60_000L, AdbRecoveryLifecycle.WORKING_SHELL_CHECK_MS)
         assertTrue(recovery.contains("15, TimeUnit.MINUTES"))
         assertTrue(recovery.contains("scope.coroutineContext.cancelChildren()"))
         assertTrue(recovery.contains("AdbTransport.exec(\"id -u\""))

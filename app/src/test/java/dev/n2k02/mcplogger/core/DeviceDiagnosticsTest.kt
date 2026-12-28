@@ -69,6 +69,31 @@ class DeviceDiagnosticsTest {
         assertEquals(1, DeviceDiagnostics.powerList(parsed.estimatedMah, parsed, 1).length())
     }
 
+    @Test fun powerRowsShowScreenCpuAndNetworkBehindTheEstimate() {
+        val parsed = DeviceDiagnostics.parseCheckin("""
+            9,0,i,uid,10422,com.example.player
+            9,0,i,uid,10386,com.example.meter
+            9,0,l,pwi,cpu,239,1,0,0
+            9,10422,l,cpu,60000,12500,0
+            9,10422,l,nt,100,200,300,400,1,20,300,4000,99,5
+            9,10422,l,pwi,uid,162,0,40.1,171
+            9,10386,l,cpu,bad,5,0
+            9,10386,l,nt,1,2,3
+            9,10386,l,pwi,uid,0.5,0,0,0.6
+        """.trimIndent())
+        val rows = DeviceDiagnostics.powerList(parsed.estimatedMah, parsed, 100)
+        val player = rows.getJSONObject(0)
+        assertEquals(40.1, player.getDouble("screen_mah"), 0.0001)
+        assertEquals(72_500L, player.getLong("cpu_ms"))
+        assertEquals(4_321L, player.getLong("network_packets"))
+        // Unreadable detail is left out, never reported as zero.
+        val meter = rows.getJSONObject(1)
+        assertEquals(0.5, meter.getDouble("estimated_mah_since_charge"), 0.0001)
+        assertFalse(meter.has("screen_mah") || meter.has("cpu_ms") || meter.has("network_packets"))
+        val delta = DeviceDiagnostics.powerList(parsed.estimatedMah, parsed, 100, "estimated_mah_delta")
+        assertFalse(delta.getJSONObject(0).has("cpu_ms"))
+    }
+
     @Test fun screenOffComparisonReportsPowerUsedSinceTheBaseline() {
         val start = DeviceDiagnostics.parseCheckin(checkinStart)
         val end = DeviceDiagnostics.parseCheckin(checkinStart

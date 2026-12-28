@@ -43,7 +43,7 @@ Do not publish either secret in issues, screenshots, GitHub commits, logs or cha
 4. Tap **Start server** (if stopped), then **Reconnect tunnel** if needed. The local server must say **Local server running**. Allow the foreground notification, network access and Android background operation.
 5. Wait until **Public MCP → Online**. Cloudflare's “Ready” alone is insufficient. Only then copy the **single permanent URL** into an OAuth/DCR-compatible remote MCP connector.
 
-The Worker URL remains fixed even when the **hidden** `trycloudflare.com` tunnel is replaced. The Worker route is refreshed every minute while connected and expires after **four minutes** without the phone. A stopped phone cannot provide live MCP service, even though its URL does not change.
+The Worker URL remains fixed even when the **hidden** `trycloudflare.com` tunnel is replaced. The Worker route expires **30 minutes** after the phone's last renewal. The phone renews about every ten minutes to save battery, and within a minute after a network change, a reconnect or a failed renewal, or while the app is open. A stopped phone cannot provide live MCP service, even though its URL does not change.
 
 ## D. Diagnose Cloudflare “Ready” but Android “Offline”
 

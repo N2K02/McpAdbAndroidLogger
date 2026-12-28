@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import rikka.shizuku.Shizuku
 
 /** Single, live source of truth for the Home ADB tile and Settings → ADB. */
@@ -64,13 +65,18 @@ internal fun rememberShizukuAccessStatus(): ShizukuAccessStatus {
         }
     }
     // Binder callbacks can be delivered before the provider finishes initialization.
-    // Recheck while visible so Home cannot remain stuck at an earlier offline snapshot.
+    // Recheck while visible so Home cannot remain stuck at an earlier offline snapshot:
+    // often at first, then rarely. Nothing runs once the screen is left.
     LaunchedEffect(lifecycleOwner) {
-        while (isActive) {
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            repeat(5) {
                 revision++
+                delay(2_000L)
             }
-            delay(2_000L)
+            while (isActive) {
+                revision++
+                delay(30_000L)
+            }
         }
     }
     return remember(revision) { readShizukuAccessStatus() }

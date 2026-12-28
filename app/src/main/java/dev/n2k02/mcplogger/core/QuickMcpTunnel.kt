@@ -1,6 +1,7 @@
 package dev.n2k02.mcplogger.core
 
 import android.content.Context
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -35,6 +36,9 @@ object QuickMcpTunnel {
     @Volatile private var starting = false
     @Volatile private var stopped = false
     @Volatile private var config: File? = null
+    /** elapsedRealtime of the last route the Worker accepted; 0 while it may be missing or stale. */
+    @Volatile internal var routeRenewedAt = 0L
+        private set
     // Invalidate results from a request that was in flight during Stop/restart.
     private var edgeGeneration = 0L
     private val publicationLock = Any()
@@ -55,7 +59,7 @@ object QuickMcpTunnel {
     }
 
     /**
-     * Reuse the existing once-per-minute route heartbeat to recover a stalled
+     * Reuse the route heartbeat's once-per-minute check to recover a stalled
      * tunnel. Three consecutive offline observations are required; transient
      * network handoffs must not constantly restart the tunnel or rotate its URL.
      * Does not schedule background polling itself.
@@ -255,6 +259,16 @@ object QuickMcpTunnel {
         }
     }
 
+    /**
+     * One edge connection, as cloudflared itself uses for Quick Tunnels. Started from saved
+     * credentials it would default to four, and each sends its own keep-alive every 15 seconds.
+     * All edge addresses stay listed: cloudflared moves to another one when a connection fails.
+     */
+    internal fun arguments(binary: String, config: String, edgeIps: List<String>, id: String): List<String> =
+        listOf(binary, "tunnel", "--config", config, "--edge-ip-version", "4", "--no-autoupdate",
+            "--ha-connections", "1") +
+            edgeIps.flatMap { listOf("--edge", it) } + listOf("run", id)
+
     /** Runs cloudflared once; returns when it exits or [stop] is called. */
     private fun runOnce(context: Context, binary: File, reg: Registration,
         tracker: ConnectionTracker) {
@@ -284,14 +298,9 @@ object QuickMcpTunnel {
             "    service: http://127.0.0.1:" + LocalMcpServer.PORT +
             "\n  - service: http_status:404\n")
         config = yamlFile
-        val args = mutableListOf(binary.absolutePath, "tunnel",
-            "--config", yamlFile.absolutePath, "--edge-ip-version", "4",
-            "--no-autoupdate")
-        edgeIps.forEach { ip -> args.add("--edge"); args.add(ip) }
-        args.add("run")
-        args.add(reg.id)
         if (stopped) return
-        val running = ProcessBuilder(args)
+        val running = ProcessBuilder(
+            arguments(binary.absolutePath, yamlFile.absolutePath, edgeIps, reg.id))
             .directory(context.cacheDir).redirectErrorStream(true).start()
         synchronized(lock) {
             if (stopped) running.destroyForcibly()
@@ -408,6 +417,7 @@ object QuickMcpTunnel {
         }
         synchronized(lock) status@ {
             if (!current()) return@status RelayHealth.EDGE_UNAVAILABLE
+            routeRenewedAt = if (result == RelayHealth.CONNECTED) SystemClock.elapsedRealtime() else 0L
             MonitorState.tunnel.value = when (result) {
                 RelayHealth.EDGE_UNAVAILABLE -> "Tunnel is reconnecting"
                 RelayHealth.RELAY_UNAVAILABLE -> "Stable relay unavailable" +
@@ -430,6 +440,7 @@ object QuickMcpTunnel {
         stopped = true
         edgeGeneration++
         edgeConnected = false
+        routeRenewedAt = 0L
         runCatching { process?.destroyForcibly() }
         process = null
         config?.delete()

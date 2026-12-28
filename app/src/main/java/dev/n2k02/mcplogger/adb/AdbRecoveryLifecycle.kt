@@ -14,16 +14,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
 /** Health checks only: never enable wireless debugging, pair or open ADB TCP. */
 object AdbRecoveryLifecycle {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val recoveryMutex = Mutex()
+    internal const val WORKING_SHELL_CHECK_MS = 10 * 60_000L
+    private const val LOST_SHELL_SETTLE_MS = 5_000L
     private var healthJob: Job? = null
     @Volatile private var quitting = false
     private var failedAttempts = 0
@@ -54,7 +58,14 @@ object AdbRecoveryLifecycle {
             delay(45_000)
             while (isActive && AdbRecoverySettings.watchdog(app)) {
                 recoverOnce(app, "Shell watchdog")
-                delay(120_000)
+                if (AdbCoordinator.verified.value) {
+                    // Both backends report a lost shell, and every read verifies it again, so a
+                    // working shell needs only a rare check. A loss ends the wait at once.
+                    val lost = withTimeoutOrNull(WORKING_SHELL_CHECK_MS) {
+                        AdbCoordinator.verified.first { !it }
+                    } != null
+                    if (lost) delay(LOST_SHELL_SETTLE_MS)
+                } else delay(120_000)
             }
         }
     }

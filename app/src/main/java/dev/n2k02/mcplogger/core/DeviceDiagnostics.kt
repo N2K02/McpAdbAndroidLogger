@@ -25,7 +25,7 @@ internal object DeviceDiagnostics {
     // partial wakelock durations independently of per-tag 'wl' rows.
     // Checkin fields are machine-readable; all tag names are discarded.
     private const val STATS_COMMAND =
-        "dumpsys batterystats --charged --checkin | grep -E ',(uid|wl|awl|pwi|bt|lv),' | head -c 524288"
+        "dumpsys batterystats --charged --checkin | grep -E ',(uid|wl|awl|pwi|bt|lv|cpu|nt),' | head -c 524288"
     private const val POWER_COMMAND =
         "dumpsys power | grep -E 'mWakefulness=|Wake Locks:|PARTIAL_WAKE_LOCK' | head -n 120"
     private val lock = Mutex()
@@ -43,7 +43,10 @@ internal object DeviceDiagnostics {
         val estimatedMah: Map<Int, Double>,
         val screenOffRealtimeMs: Long?,
         val batteryRealtimeMs: Long?,
-        val startClockMs: Long?
+        val startClockMs: Long?,
+        val screenMah: Map<Int, Double> = emptyMap(),
+        val cpuMs: Map<Int, Long> = emptyMap(),
+        val networkPackets: Map<Int, Long> = emptyMap(),
     )
 
     private suspend fun snapshot(block: suspend () -> JSONObject): JSONObject {
@@ -76,6 +79,8 @@ internal object DeviceDiagnostics {
                 .put("statistics_started_at", checkin.startClockMs ?: JSONObject.NULL)
                 .put("notes", "Battery power figures are Android's own estimates, cumulative since charging, " +
                     "not current per-app watts. Compare them with on_battery_ms_since_charge. " +
+                    "screen_mah is the part for the display while the app was in front; cpu_ms and " +
+                    "network_packets show work, also in the background. " +
                     "The owner of a shared Android UID cannot always be uniquely attributed.")
         }.put("taken_at", System.currentTimeMillis())
     }
@@ -212,6 +217,9 @@ internal object DeviceDiagnostics {
         val locks = mutableMapOf<Int, Long>()
         val aggregatedLocks = mutableMapOf<Int, Long>()
         val estimated = mutableMapOf<Int, Double>()
+        val screen = mutableMapOf<Int, Double>()
+        val cpu = mutableMapOf<Int, Long>()
+        val packets = mutableMapOf<Int, Long>()
         var screenOff: Long? = null
         var batteryRealtime: Long? = null
         var clock: Long? = null
@@ -255,6 +263,18 @@ internal object DeviceDiagnostics {
                     val mah = p[5].toDoubleOrNull() ?: continue
                     if (uid > 0 && mah.isFinite() && mah >= 0 && mah < 1e7)
                         estimated[uid] = mah
+                    p.getOrNull(7)?.toDoubleOrNull()?.takeIf { uid > 0 && it > 0.0 && it < 1e7 }
+                        ?.let { screen[uid] = it }
+                }
+                // AOSP: version,UID,l,cpu,user_ms,system_ms,0. The "pwi" rows named cpu differ in p[3].
+                "cpu" -> if (p[2] == "l" && uid > 0 && p.size >= 6) {
+                    val used = (p[4].toLongOrNull() ?: continue) + (p[5].toLongOrNull() ?: continue)
+                    if (used in 1..1_000_000_000_000L) cpu[uid] = used
+                }
+                // AOSP: version,UID,l,nt,4 byte counts, then packets: mobile in/out, Wi-Fi in/out.
+                "nt" -> if (p[2] == "l" && uid > 0 && p.size >= 12) {
+                    val count = (8..11).sumOf { p[it].toLongOrNull()?.coerceAtLeast(0L) ?: 0L }
+                    if (count in 1..1_000_000_000_000L) packets[uid] = count
                 }
                 "bt" -> if (p[2] == "l" && uid == 0 && p.size >= 12) {
                     // Checkin fields: startCount, batteryRealtime, batteryUptime,
@@ -268,7 +288,7 @@ internal object DeviceDiagnostics {
         // Prefer aggregated counters when present; tag-level sums are only a
         // fallback and must not be added to the aggregated value.
         return BatteryStats(packages, locks + aggregatedLocks, estimated,
-            screenOff, batteryRealtime, clock)
+            screenOff, batteryRealtime, clock, screen, cpu, packets)
     }
 
     private fun label(uid: Int, stats: BatteryStats): String =
@@ -278,8 +298,15 @@ internal object DeviceDiagnostics {
                            field: String = "estimated_mah_since_charge"): JSONArray = JSONArray().apply {
         estimates.entries.filter { it.value > 0.0 }.sortedByDescending { it.value }
             .take(limit).forEach { (uid, mah) ->
-                put(JSONObject().put("uid", uid).put("package_or_uid", label(uid, stats))
-                    .put(field, roundedMah(mah)))
+                val row = JSONObject().put("uid", uid).put("package_or_uid", label(uid, stats))
+                    .put(field, roundedMah(mah))
+                // What the estimate is made of; only for totals, not for a difference.
+                if (field == "estimated_mah_since_charge") {
+                    stats.screenMah[uid]?.let { row.put("screen_mah", roundedMah(it)) }
+                    stats.cpuMs[uid]?.let { row.put("cpu_ms", it) }
+                    stats.networkPackets[uid]?.let { row.put("network_packets", it) }
+                }
+                put(row)
             }
     }
 

@@ -122,11 +122,23 @@ class QuickMcpTunnelTest {
             .first { it.isFile }.readText()
         val service = file("LogMonitorService.kt")
         val tunnel = file("QuickMcpTunnel.kt")
-        assertTrue(service.contains("recovery.onHeartbeat(edgeHealthy)"))
+        assertTrue(service.contains("relayHeartbeat.onResult(edgeHealthy)"))
         assertTrue(service.contains("action = TUNNEL_RESTART"))
         assertTrue(tunnel.contains("fun isEdgeConnected(): Boolean = edgeConnected"))
-        assertTrue(service.contains("delay(60_000L)"))
+        assertTrue(service.contains("withTimeoutOrNull(RelayHeartbeat.TICK_MS) { relayWake.receive() }"))
+        assertTrue(service.contains("unregisterNetworkCallback(callback)"))
         assertFalse(service.contains("QuickMcpTunnel.forget(applicationContext)"))
+    }
+
+    @Test fun tunnelUsesOneEdgeConnectionButKeepsEveryEdgeAddress() {
+        val args = QuickMcpTunnel.arguments("/lib/cloudflared", "/c.yml",
+            listOf("1.1.1.1:7844", "1.1.1.2:7844"), "tunnel-id")
+        assertEquals(listOf("/lib/cloudflared", "tunnel"), args.take(2))
+        assertEquals("1", args[args.indexOf("--ha-connections") + 1])
+        assertEquals("/c.yml", args[args.indexOf("--config") + 1])
+        assertEquals(listOf("1.1.1.1:7844", "1.1.1.2:7844"),
+            args.indices.filter { args[it] == "--edge" }.map { args[it + 1] })
+        assertEquals(listOf("run", "tunnel-id"), args.takeLast(2))
     }
 
     @Test fun firstInitializationRetainsPersistedClientToken() {

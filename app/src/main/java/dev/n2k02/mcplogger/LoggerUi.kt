@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.n2k02.mcplogger.adb.AdbCoordinator
 import dev.n2k02.mcplogger.adb.AdbRecoverySettings
+import androidx.lifecycle.repeatOnLifecycle
 import dev.n2k02.mcplogger.adb.AdbRecoveryLifecycle
 import dev.n2k02.mcplogger.core.BridgeClient
 import dev.n2k02.mcplogger.core.McpConnectionSetup
@@ -194,13 +195,17 @@ private fun BridgePage(modifier: Modifier) {
     // Do not save secrets in a Compose state bundle.
     var permanentKey by remember { mutableStateOf(StableMcpRelay.savedKey(context)) }
     var hint by remember { mutableStateOf("") }
-    LaunchedEffect(publicUrl, clientToken, aiConnections.cloudOAuth) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(publicUrl, clientToken, aiConnections.cloudOAuth, lifecycleOwner) {
         if (!aiConnections.cloudOAuth) {
-            while (true) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    dev.n2k02.mcplogger.core.LocalMcpOAuth.refreshState(context)
+            // Only while this page is on screen.
+            lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                while (true) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        dev.n2k02.mcplogger.core.LocalMcpOAuth.refreshState(context)
+                    }
+                    kotlinx.coroutines.delay(30_000)
                 }
-                kotlinx.coroutines.delay(30_000)
             }
         }
     }
