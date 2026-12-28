@@ -63,6 +63,14 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         LiveUpdater.onResume(this)
     }
+    override fun onStart() {
+        super.onStart()
+        LogMonitorService.setScreenOpen(true)
+    }
+    override fun onStop() {
+        super.onStop()
+        LogMonitorService.setScreenOpen(false)
+    }
     override fun onDestroy() {
         // Never stop ADB recovery/discovery or MCP tunnel when the UI is destroyed;
         // their lifecycle belongs to the foreground service and explicit Quit.

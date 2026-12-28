@@ -41,7 +41,8 @@ class SingleShizukuSettingsContractTest {
         assertTrue(status.contains("shellUid == Process.SHELL_UID"))
         assertTrue(status.contains("Lifecycle.Event.ON_RESUME"))
         assertTrue(status.contains("delay(2_000L)"))
-        assertTrue(status.contains("lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)"))
+        // Leaving the screen ends the recheck instead of waking the phone for nothing.
+        assertTrue(status.contains("lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED)"))
         assertTrue(page.contains("rememberShizukuAccessStatus()"))
         assertTrue(page.contains("remember(sharedStatus, revision)"))
         assertFalse(page.contains("Shizuku.addBinderReceivedListenerSticky("))

@@ -12,7 +12,9 @@ const MAX_REGISTER_BODY = 2048;
 const MAX_MCP_BODY = 131072;
 const CONNECTOR_RECENCY_MS = 15 * 60_000;
 const CONNECTORS = ["chatgpt", "claude"];
-const MAX_ROUTE_AGE_MS = 240_000; // fail closed if the Android heartbeat stops
+// Fail closed if the Android heartbeat stops. The phone is told this lifetime and renews well
+// before it ends; older apps renew every minute. list_devices still probes the phone itself.
+export const MAX_ROUTE_AGE_MS = 30 * 60_000;
 const NO_CACHE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
 export function validQuickTunnel(value) {
@@ -133,7 +135,7 @@ export class McpRoute {
         if (workerRegistration) return error(409, "Upgrade Android Logger for device registration");
         if (registry.primary) return error(409, "Upgrade this phone before registering");
         await this.ctx.storage.put("origin", { url: body.origin, expiresAt: Date.now() + MAX_ROUTE_AGE_MS });
-        return json({ ok: true });
+        return json({ ok: true, route_ttl_ms: MAX_ROUTE_AGE_MS });
       }
       if (typeof body.device_id !== "string" || !DEVICE_ID.test(body.device_id) ||
           typeof body.relay_key !== "string" || !RELAY_KEY.test(body.relay_key) ||
@@ -152,13 +154,13 @@ export class McpRoute {
       if (!workerRegistration && !registry.primary && (!legacy || legacy.url === body.origin || !online(legacy)))
         registry.primary = body.device_id;
       await this.ctx.storage.put("devices", registry);
-      if (!workerRegistration) return json({ ok: true, primary: registry.primary === body.device_id });
+      if (!workerRegistration) return json({ ok: true, primary: registry.primary === body.device_id, route_ttl_ms: MAX_ROUTE_AGE_MS });
       const generation = request.headers.get("X-Logger-Key-Generation");
       const active = generation ? await Promise.all(CONNECTORS.map(async connector => {
         const record = await this.ctx.storage.get("connector:" + connector);
         return record?.generation === generation && record?.expiresAt > now ? connector : null;
       })) : [];
-      return json({ ok: true, auth_mode: "worker", connectors: active.filter(Boolean) });
+      return json({ ok: true, auth_mode: "worker", connectors: active.filter(Boolean), route_ttl_ms: MAX_ROUTE_AGE_MS });
     }
 
     // Reached only through the authenticated Worker-to-Durable-Object binding, never publicly.

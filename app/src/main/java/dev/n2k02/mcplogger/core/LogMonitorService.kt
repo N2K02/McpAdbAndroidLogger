@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.IBinder
 import android.os.SystemClock
 import android.os.Build
@@ -24,7 +26,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -42,6 +46,14 @@ class LogMonitorService : Service() {
         const val LOCAL_STOP = "dev.n2k02.mcplogger.LOCAL_MCP_STOP"
         const val QUIT = "dev.n2k02.mcplogger.QUIT"
         internal val quitLifecycle = QuitLifecycle()
+        /** Ends the heartbeat's wait early; several requests at once count as one. */
+        private val relayWake = Channel<Unit>(Channel.CONFLATED)
+        @Volatile private var screenOpen = false
+        /** While the app is open its connection status stays as fresh as before. */
+        fun setScreenOpen(open: Boolean) {
+            screenOpen = open
+            if (open) relayWake.trySend(Unit)
+        }
         private val buffer = LogBuffer()
         private val mcpBuffer = LogBuffer()
         private val resetGate = LogcatResetGate()
@@ -237,6 +249,9 @@ class LogMonitorService : Service() {
     private var dailyPruneJob: Job? = null
     private var quitJob: Job? = null
     private var foreground = false
+    private val relayHeartbeat = RelayHeartbeat()
+    private val networkWatch = DefaultNetworkWatch()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -435,20 +450,24 @@ class LogMonitorService : Service() {
     }
 
     /**
-     * Workers expire the phone route after four minutes for safety. Renew it
-     * every minute only while cloudflared confirms a live edge connection.
+     * The Worker expires the phone route for safety and says after how long. The check runs
+     * every minute, but [RelayHeartbeat] decides when it may use the network: well before the
+     * route ends, right after a network change, or each minute while the tunnel is not healthy.
      * If Android stops this foreground service, the route eventually expires.
      */
     private fun ensureRelayHeartbeat() {
+        watchDefaultNetwork()
         if (relayHeartbeatJob?.isActive == true) return
         relayHeartbeatJob = scope.launch {
-            val recovery = QuickMcpTunnel.OfflineHeartbeatGate()
             while (isActive) {
-                delay(60_000L)
+                withTimeoutOrNull(RelayHeartbeat.TICK_MS) { relayWake.receive() }
                 if (AdbRecoverySettings.manuallyQuit(applicationContext)) break
                 if (!getSharedPreferences("mcp_logger", MODE_PRIVATE)
                         .getBoolean("mcp_server_enabled", true)) break
-                if (StableMcpRelay.publicMcpUrl(applicationContext) != null) {
+                if (StableMcpRelay.publicMcpUrl(applicationContext) != null &&
+                    relayHeartbeat.due(SystemClock.elapsedRealtime(), QuickMcpTunnel.routeRenewedAt,
+                        StableMcpRelay.routeTtlMs, QuickMcpTunnel.isEdgeConnected(),
+                        screenOpen, networkWatch.available)) {
                     val health = try {
                         QuickMcpTunnel.refreshStableRelay(applicationContext)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -459,7 +478,7 @@ class LogMonitorService : Service() {
                     }
                     // Worker registration errors alone do not imply an edge failure.
                     val edgeHealthy = health.edgeHealthy
-                    if (recovery.onHeartbeat(edgeHealthy)) {
+                    if (relayHeartbeat.onResult(edgeHealthy)) {
                         withContext(Dispatchers.Main.immediate) {
                             // Do not enqueue work behind a user's Stop or Quit.
                             if (!AdbRecoverySettings.manuallyQuit(applicationContext) &&
@@ -475,6 +494,26 @@ class LogMonitorService : Service() {
                 }
             }
         }
+    }
+
+    /** Android reports network changes, so nothing has to poll for them. */
+    private fun watchDefaultNetwork() {
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!networkWatch.onAvailable(network.networkHandle)) return
+                relayHeartbeat.onNetworkChanged()
+                scope.launch {
+                    delay(RelayHeartbeat.NETWORK_SETTLE_MS)
+                    relayWake.trySend(Unit)
+                }
+            }
+            override fun onLost(network: Network) = networkWatch.onLost(network.networkHandle)
+        }
+        runCatching {
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
+        }.onSuccess { networkCallback = callback }
+            .onFailure { MonitorState.error("Network watch: " + it.javaClass.simpleName) }
     }
 
     private fun ensureForeground() {
@@ -516,6 +555,10 @@ class LogMonitorService : Service() {
         job = null
     }
     override fun onDestroy() {
+        networkCallback?.let { callback ->
+            runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback) }
+        }
+        networkCallback = null
         dailyPruneJob?.cancel()
         stopCapture()
         QuickMcpTunnel.stop()

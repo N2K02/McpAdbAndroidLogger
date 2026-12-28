@@ -521,8 +521,8 @@ require verified Shizuku shell UID 2000:
   trace source cannot be made to produce that source by Shizuku or shell UID
   2000. Partial captures continue to return TimeStats and process CPU.
   MCP socket handling now uses a bounded worker queue with capacity for
-  independent health requests. The existing once-per-minute stable relay
-  heartbeat also triggers a debounced tunnel restart after three successive
+  independent health requests. The stable relay heartbeat's
+  once-per-minute check, which uses the network only when a renewal is due, also triggers a debounced tunnel restart after three successive
   observations with no live Cloudflare tunnel, including a stale edge log state
   or a stopped supervisor, while retaining the configured URL and credentials.
   Worker registration failures show a bounded error code and retry without

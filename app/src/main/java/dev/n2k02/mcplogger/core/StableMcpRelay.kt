@@ -24,6 +24,9 @@ object StableMcpRelay {
     internal val connectors = connectorStatus.asStateFlow()
     @Volatile internal var failureDetail = ""
         private set
+    /** How long the Worker keeps a route without a renewal. */
+    @Volatile internal var routeTtlMs = RelayHeartbeat.DEFAULT_ROUTE_TTL_MS
+        private set
     internal fun clearConnectorStatus() { connectorStatus.value = McpConnectorStatus.unknown }
 
     /** A GitHub Pages website is NOT an MCP proxy. Only a deployed Worker works. */
@@ -179,7 +182,10 @@ object StableMcpRelay {
                 })
                 if (!current()) return false
                 val ok = registration.optBoolean("ok", false)
-                if (ok) connectorStatus.value = McpConnectorStatus.from(registration)
+                if (ok) {
+                    connectorStatus.value = McpConnectorStatus.from(registration)
+                    routeTtlMs = RelayHeartbeat.routeTtlMs(registration.optLong("route_ttl_ms", 0L))
+                }
                 failureDetail = if (ok) "" else "Invalid registration response"
                 ok
             }

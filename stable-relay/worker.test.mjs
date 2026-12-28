@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import relay, { allowedMcpPath, validQuickTunnel, McpRoute } from "./worker.mjs";
+import relay, { allowedMcpPath, validQuickTunnel, McpRoute, MAX_ROUTE_AGE_MS } from "./worker.mjs";
 
 test("only valid Cloudflare quick tunnel endpoints can be registered", () => {
   assert.equal(validQuickTunnel("https://example-001.trycloudflare.com/mcp"), true);
@@ -89,7 +89,12 @@ test("worker OAuth renews an existing device using a multi-label quick tunnel wi
   assert.equal((await register("old.trycloudflare.com")).status, 200);
   const fresh = await register("new.region.trycloudflare.com");
   assert.equal(fresh.status, 200);
-  assert.equal((await fresh.json()).auth_mode, "worker");
+  const reply = await fresh.json();
+  assert.equal(reply.auth_mode, "worker");
+  // The phone renews by the announced lifetime, so it must be the one really stored.
+  assert.equal(reply.route_ttl_ms, MAX_ROUTE_AGE_MS);
+  const left = store.get("devices").entries[id].expiresAt - Date.now();
+  assert.ok(left > MAX_ROUTE_AGE_MS - 5000 && left <= MAX_ROUTE_AGE_MS);
   const record = store.get("devices").entries[id];
   assert.equal(record.url, "https://new.region.trycloudflare.com/mcp");
   assert.equal(record.relayKey, key);
