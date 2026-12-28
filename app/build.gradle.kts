@@ -38,7 +38,7 @@ android {
     }
 }
 dependencies {
-    implementation("dev.n2k02:theme:0.1.19")
+    implementation("dev.n2k02:theme:0.1.20")
     implementation("dev.n2k02:updater:0.1.46")
     implementation("dev.n2k02:adb-core:0.1.8")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
