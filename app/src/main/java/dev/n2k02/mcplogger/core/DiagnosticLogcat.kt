@@ -9,6 +9,7 @@ import org.json.JSONObject
  */
 internal object DiagnosticLogcat {
     private val tagName = Regex("[A-Za-z0-9_.-]{1,80}")
+    private val uidPattern = Regex("[0-9]{1,10}")
     private val priorities = setOf("V", "D", "I", "W", "E", "F", "S")
     private val allowedBuffers = setOf("main", "system", "crash", "events", "radio")
     private val allowedFormats = setOf("time", "threadtime", "epoch")
@@ -40,6 +41,10 @@ internal object DiagnosticLogcat {
         val mode: String,
         val since: Long?,
         val pid: String?,
+        /** Reads what Android kept about past crashes instead of the latest mixed lines. */
+        val crashHistory: Boolean = false,
+        /** Verified UID of the requested app; the phone then searches its whole buffer for it. */
+        val uid: String? = null,
     ) {
         /** Safe argv for the device-side ADB executor, never a shell string. */
         fun argv(): List<String> = buildList {
@@ -58,14 +63,30 @@ internal object DiagnosticLogcat {
         }
     }
 
+    /**
+     * Android keeps crashes in a small buffer of their own, for days. Reading it together with
+     * the busy main buffer lost them: the newest 2,000 mixed lines cover well under a minute.
+     * Fixed text without caller input; freeze rows first, so crash rows stay if the cache fills.
+     */
+    const val CRASH_HISTORY_COMMAND =
+        "logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S " +
+            "| tail -n 300; " +
+            "logcat -b crash -v uid -v epoch -d -t 1500"
+
     /** The LogFox parser requires epoch and uid, regardless of display preference. */
     fun captureCommand(options: Options?): String {
         if (options == null) return "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000"
+        if (options.crashHistory) return CRASH_HISTORY_COMMAND
         val buffers = options.buffers.ifEmpty { listOf("main", "system", "crash") }
-        return buildList {
+        val uid = options.uid?.also { require(uidPattern.matches(it)) }
+        // "-t" counts lines before the tag filter, so on a busy phone a filtered read saw only
+        // the last seconds. Search the whole buffer instead and bound what is left.
+        val narrowed = uid != null || options.tags.isNotEmpty()
+        val read = buildList {
             add("logcat")
             buffers.forEach { add("-b"); add(it) }
-            addAll(listOf("-v", "uid", "-v", "epoch", "-d", "-t", "2000"))
+            addAll(listOf("-v", "uid", "-v", "epoch", "-d"))
+            if (!narrowed) { add("-t"); add("2000") }
             if (options.pid != null) { add("--pid"); add(options.pid) }
             if (options.tags.isNotEmpty()) {
                 add("-s")
@@ -73,6 +94,8 @@ internal object DiagnosticLogcat {
                 add("*:S")
             }
         }.joinToString(" ")
+        return read + (if (uid != null) " | grep -E '^ *[0-9.]+ +$uid '" else "") +
+            (if (narrowed) " | tail -n 2000" else "")
     }
 
     fun parse(args: JSONObject): Options {
@@ -123,6 +146,25 @@ internal object DiagnosticLogcat {
         } else null
         return Options(parsed, buffers.distinct(), format, mode, since, pid)
     }
+
+    /**
+     * A crash tool without a buffer choice reads the crash history, not the latest lines.
+     * A read for one app lets the phone pick that app's rows from everything it still holds.
+     */
+    fun parseFor(tool: String, args: JSONObject,
+                 packageUids: Map<String, String> = emptyMap()): Options {
+        val options = parse(args)
+        // Unknown packages stay without a UID here; the package filter answers those with no rows.
+        val uid = packageUids[args.optString("package_name", "").trim()]
+            ?.takeIf(uidPattern::matches)
+        val crashTool = tool in setOf("get_crashes", "get_anrs", "get_crash_triage")
+        return if (crashTool && options.buffers.isEmpty()) options.copy(crashHistory = true)
+            else options.copy(uid = uid)
+    }
+
+    /** Crash rows count for as long as Android keeps them; other rows only for today. */
+    fun keepsEarlierDays(options: Options?): Boolean =
+        options != null && (options.crashHistory || options.buffers == listOf("crash"))
 
     fun select(events: List<LogEvent>, options: Options): List<LogEvent> =
         events.filter { event ->

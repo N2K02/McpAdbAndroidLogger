@@ -149,8 +149,10 @@ class LogMonitorService : Service() {
                     timeoutMs = commandTimeoutMs.coerceIn(1000, 12000)
                 ).getOrThrow()
                 val scannedAt = System.currentTimeMillis()
-                val parsed = LogDayPolicy.recentToday(
-                    output.lineSequence().mapNotNull(LogFoxParser::parse).toList(), scannedAt)
+                val rows = output.lineSequence().mapNotNull(LogFoxParser::parse).toList()
+                val parsed = if (DiagnosticLogcat.keepsEarlierDays(options))
+                    LogDayPolicy.untilNow(rows, scannedAt)
+                    else LogDayPolicy.recentToday(rows, scannedAt)
                 // Serialize manual Clear with the midnight rollover: an in-flight
                 // read must never repopulate entries the user explicitly cleared.
                 if (origin == LogReadOrigin.MCP) {

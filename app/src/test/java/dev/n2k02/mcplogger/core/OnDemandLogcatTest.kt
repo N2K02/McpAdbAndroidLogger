@@ -68,6 +68,15 @@ class OnDemandLogcatTest {
         assertEquals(2, calls)
     }
 
+    @Test fun olderRowsReadLaterDoNotPushOutTheLatest() {
+        val rows = listOf(event(10, "latest").copy(epochMillis = 3_000L),
+            event(11, "oldest").copy(epochMillis = 1_000L), event(12, "older").copy(epochMillis = 2_000L))
+        val reply = result(LocalMcpProtocol.execute(call("get_live_logs", """{"limit":2}"""),
+            logsReader = { rows })!!)
+        assertEquals(listOf("older", "latest"),
+            (0 until reply.length()).map { reply.getJSONObject(it).getString("message") })
+    }
+
     @Test fun commandFailureIsNotReplacedByStaleCachedData() {
         val reply = LocalMcpProtocol.execute(call("get_live_logs"),
             logsReader = { error("ADB is offline") })!!

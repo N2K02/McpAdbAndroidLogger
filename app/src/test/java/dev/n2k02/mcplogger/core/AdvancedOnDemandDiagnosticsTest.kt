@@ -44,6 +44,21 @@ class AdvancedOnDemandDiagnosticsTest {
         }
     }
 
+    @Test fun triageFindsNativeCrashesAndFreezeRecordsFromEarlierDays() {
+        val native = event(1, "10363", "libc", "F",
+            "Fatal signal 6 (SIGABRT), code -6 (SI_TKILL) in tid 7655")
+        val freeze = event(2, "1000", "am_anr", "I", "[0,1234,com.example.app,0,Input]")
+        val events = listOf(native.copy(epochMillis = native.epochMillis - 3 * 86_400_000L), freeze)
+        val all = CrashTriageDiagnostics.summarize(events, "", emptyMap())
+        assertEquals(2, all.getInt("event_count"))
+        assertTrue(all.toString().contains("signal_6"))
+        assertTrue(all.toString().contains("application_not_responding"))
+        val one = CrashTriageDiagnostics.summarize(events, "com.example.music",
+            mapOf("com.example.music" to "10363"))
+        assertEquals("events_detected", one.getString("status"))
+        assertEquals(1, one.getInt("event_count"))
+    }
+
     @Test fun capabilityListDoesNotAssumeDumpsysPrivileges() {
         val r = OnDemandSystemDiagnostics.parseCapabilities("""
             Currently running services:

@@ -293,8 +293,7 @@ internal object LocalMcpProtocol {
             "get_crash_triage" -> {
                 val pkg = args.optString("package_name", "")
                 require(pkg.isBlank() || PerformanceDiagnostics.validPackage(pkg))
-                val options = DiagnosticLogcat.parse(JSONObject().put("buffers",
-                    JSONArray(listOf("main", "system", "crash", "events"))))
+                val options = DiagnosticLogcat.parseFor(name, JSONObject())
                 val events = captureReader?.invoke(options) ?: logsReader?.invoke()
                     ?: throw IllegalStateException("Crash capture unavailable")
                 CrashTriageDiagnostics.summarize(events, pkg, MonitorState.packageUids.value,
@@ -315,9 +314,10 @@ internal object LocalMcpProtocol {
             "get_diagnostic_correlation" -> {
                 val pkg = args.optString("package_name", "")
                 require(pkg.isEmpty() || PerformanceDiagnostics.validPackage(pkg))
-                val options = DiagnosticLogcat.parse(JSONObject().apply {
+                val options = DiagnosticLogcat.parseFor(name, JSONObject().apply {
                     if (args.has("profile")) put("profile", args.getString("profile"))
-                })
+                    put("package_name", pkg)
+                }, MonitorState.packageUids.value)
                 val before = System.currentTimeMillis()
                 val events = captureReader?.invoke(options) ?: logsReader?.invoke()
                     ?: throw IllegalStateException("Logcat capture unavailable")
@@ -355,14 +355,17 @@ internal object LocalMcpProtocol {
                 val query = args.optString("query").take(200)
                 val level = args.optString("level").take(1)
                 if (name == "search_logs" && query.isBlank()) throw IllegalArgumentException()
-                val options = DiagnosticLogcat.parse(args)
+                val options = DiagnosticLogcat.parseFor(name, args,
+                    MonitorState.packageUids.value)
                 val events = DiagnosticLogcat.select(
                     (captureReader?.invoke(options) ?: logsReader?.invoke()
                         ?: LogMonitorService.snapshot(0, 2000)), options)
                 val logs = McpLogQuery.select(
                     // Scan the fresh bounded Android buffer before applying UID filters.
                     // A cursor is assigned only for previously unseen entries.
-                    events = events.filter { it.id > after },
+                    // Older rows can arrive after newer ones: keep time order, so the limit
+                    // always keeps the latest.
+                    events = events.filter { it.id > after }.sortedBy { it.epochMillis },
                     tool = name,
                     packageName = args.optString("package_name", ""),
                     packageUids = MonitorState.packageUids.value,

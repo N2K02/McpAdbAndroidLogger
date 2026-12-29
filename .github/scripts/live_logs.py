@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Uses the emulator's own ADB listener on port 5555 to prove a real, verified log search and the
 smart summary in the signed release app."""
+from pathlib import Path
+import re
 import time
 
 import ui_tour as ui
+
+SOURCE = Path("app/src/main/java/dev/n2k02/mcplogger/core/DiagnosticLogcat.kt")
 
 PKG = "dev.n2k02.mcplogger"
 
@@ -38,6 +42,46 @@ def tap(text):
     ui.tap(node)
 
 
+def crash_history():
+    """A real crash of another app must still be found after 3,000 newer rows."""
+    constant = SOURCE.read_text().split("const val CRASH_HISTORY_COMMAND =")[1].split("\n\n")[0]
+    history = "".join(re.findall(r'"([^"]*)"', constant))
+    victim = "com.android.settings"
+    ui.adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+    ui.adb("shell", "am", "crash", victim)
+    time.sleep(3)
+    ui.adb("shell", "seq 1 3000 | log -t LiveNoise")
+    time.sleep(2)
+    latest = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000")
+    if "FATAL EXCEPTION" in latest:
+        raise SystemExit("::error::The noise did not bury the crash, so this check proves nothing")
+    found = ui.adb("shell", history)
+    if "FATAL EXCEPTION" not in found or f"Process: {victim}" not in found:
+        print(found[-3000:])
+        raise SystemExit("::error::The crash history misses a crash that Android still holds")
+    print("OK: the crash is found behind 3,000 newer rows, where the latest 2,000 rows miss it")
+    ui.adb("shell", "input", "keyevent", "KEYCODE_HOME")
+
+
+def one_app():
+    """Reading one UID must reach rows older than the latest 2,000."""
+    ui.adb("shell", "log -t LiveOwn first own row; seq 1 3000 | log -t LiveNoise")
+    time.sleep(2)
+    latest = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000")
+    rows = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -s LiveOwn:V *:S "
+                  "| tail -n 2000")
+    if "first own row" in latest or "first own row" not in rows:
+        raise SystemExit("::error::A filtered read does not reach past the latest rows")
+    own = [r for r in ui.adb("shell", "logcat -b main -v uid -v epoch -d | "
+           "grep -E '^ *[0-9.]+ +1000 ' | tail -n 5").splitlines() if r.strip()]
+    if not own or any(r.split()[1] != "1000" for r in own):
+        raise SystemExit("::error::The UID pattern does not fit this Android's rows")
+    print("OK: a filtered read reaches rows that the latest 2,000 rows miss")
+
+
+crash_history()
+one_app()
+ui.adb("logcat", "-c", check=False)
 ui.adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
 tap("Settings")
 tap("Connection")
