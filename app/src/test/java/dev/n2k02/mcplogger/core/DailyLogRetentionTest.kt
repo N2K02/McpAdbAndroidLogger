@@ -30,6 +30,14 @@ class DailyLogRetentionTest {
         assertEquals(listOf(2L, 3L), LogDayPolicy.recentToday(events, now).map { it.id })
     }
 
+    @Test fun crashHistoryKeepsEarlierDaysButNoFutureRows() {
+        val now = System.currentTimeMillis()
+        val events = listOf(event(1, LogDayPolicy.dayStart(now) - 86_400_000L),
+            event(2, now), event(3, now + 60_001L))
+        assertEquals(listOf(1L, 2L), LogDayPolicy.untilNow(events, now).map { it.id })
+        assertEquals(listOf(2L), LogDayPolicy.recentToday(events, now).map { it.id })
+    }
+
     @Test fun localBufferResetDoesNotReuseCursorIdentifiers() {
         val buffer = LogBuffer()
         val a = buffer.add(listOf(event(0, 10_000)), null, null).single()

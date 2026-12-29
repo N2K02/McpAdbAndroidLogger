@@ -16,7 +16,9 @@ object LogFoxParser {
             uid = m.groupValues[2],
             pid = m.groupValues[3],
             level = m.groupValues[5],
-            tag = m.groupValues[6],
+            // logcat pads short tags to eight characters ("libc    "); the padding is not part
+            // of the tag and made every filter on such a tag miss its rows.
+            tag = m.groupValues[6].trim(),
             message = m.groupValues[7],
             raw = input,
             tid = m.groupValues[4]

@@ -24,6 +24,11 @@ recorded locally for troubleshooting.
 - `get_live_logs`, `search_logs`, `get_crashes`, `get_anrs`:
   bounded Android Logcat snapshots with optional verified package UID,
   tag/priority, PID, time, buffer, text and severity filters.
+  Without `buffers`, `get_crashes`, `get_anrs` and `get_crash_triage` read
+  Android's own crash buffer, including earlier days, plus the freeze rows that
+  are left. A read with a package or tag filter searches everything the phone
+  still holds and returns up to 2,000 matching rows; other reads take the
+  latest 2,000 rows.
 - `get_app_runtime`: exact-package, read-only snapshot of visible process IDs,
   per-app memory PSS (when exposed) and Android permission grant states.
   Raw process tables, package dumps and private paths are not returned.

@@ -77,11 +77,59 @@ class DiagnosticLogcatTest {
             """{"profile":"audio","buffers":["main","crash"],"pid":123}"""))
         val command = DiagnosticLogcat.captureCommand(options)
         assertTrue(command.contains("logcat -b main -b crash"))
-        assertTrue(command.contains("-v uid -v epoch -d -t 2000"))
+        assertTrue(command.contains("-v uid -v epoch -d"))
+        // "-t" would count lines before the tag filter and hide almost every matching row.
+        assertFalse(command.contains("-t 2000"))
+        assertTrue(command.endsWith(" | tail -n 2000"))
         assertTrue(command.contains("--pid 123"))
         assertTrue(command.contains("AudioFlinger:W"))
         assertFalse(command.contains(" -c"))
         assertFalse(command.contains(";"))
+    }
+
+    @Test fun crashToolsReadTheCrashBufferNotTheLatestMixedLines() {
+        for (tool in listOf("get_crashes", "get_anrs", "get_crash_triage")) {
+            val options = DiagnosticLogcat.parseFor(tool, JSONObject())
+            val command = DiagnosticLogcat.captureCommand(options)
+            assertTrue(tool, options.crashHistory)
+            assertTrue(command.endsWith("logcat -b crash -v uid -v epoch -d -t 1500"))
+            assertTrue(command.contains("ActivityManager:E am_anr:I *:S | tail -n 300"))
+            assertFalse(command.contains("-b main"))
+            assertFalse(command.contains(" -c"))
+        }
+        // Both parts together fit the cache of 2,000 rows, so no crash row is pushed out.
+        val chosen = DiagnosticLogcat.parseFor("get_crashes", JSONObject("""{"buffers":["main"]}"""))
+        assertFalse(chosen.crashHistory)
+        assertFalse(DiagnosticLogcat.parseFor("get_live_logs", JSONObject()).crashHistory)
+    }
+
+    @Test fun onlyCrashReadsKeepRowsFromEarlierDays() {
+        fun keeps(tool: String, args: String) =
+            DiagnosticLogcat.keepsEarlierDays(DiagnosticLogcat.parseFor(tool, JSONObject(args)))
+        assertTrue(keeps("get_crash_triage", "{}"))
+        assertTrue(keeps("get_live_logs", """{"buffers":["crash"]}"""))
+        assertFalse(keeps("get_live_logs", "{}"))
+        assertFalse(keeps("get_live_logs", """{"buffers":["main","crash"]}"""))
+        assertFalse(DiagnosticLogcat.keepsEarlierDays(null))
+    }
+
+    @Test fun aReadForOneAppSearchesTheWholeBufferByItsVerifiedUid() {
+        val uids = mapOf("com.example.app" to "10427", "com.example.odd" to "1;id")
+        fun command(args: String) = DiagnosticLogcat.captureCommand(
+            DiagnosticLogcat.parseFor("get_live_logs", JSONObject(args), uids))
+        val one = command("""{"package_name":"com.example.app"}""")
+        assertEquals("logcat -b main -b system -b crash -v uid -v epoch -d" +
+            " | grep -E '^ *[0-9.]+ +10427 ' | tail -n 2000", one)
+        val row = Regex("^ *[0-9.]+ +10427 ")
+        assertTrue(row.containsMatchIn("        1798521061.013 10427  4043  4043 I PBar: ready"))
+        assertFalse(row.containsMatchIn("        1798521061.013  1000 10427  4043 I App: 10427 "))
+        // Without a verified UID the read stays the ordinary bounded one.
+        for (other in listOf("com.example.missing", "com.example.odd"))
+            assertTrue(command("""{"package_name":"$other"}""").endsWith("-d -t 2000"))
+        assertThrows(IllegalArgumentException::class.java) {
+            DiagnosticLogcat.captureCommand(
+                DiagnosticLogcat.parse(JSONObject()).copy(uid = "1;id"))
+        }
     }
 
     @Test fun sinceAndPidFiltersAreCombined() {

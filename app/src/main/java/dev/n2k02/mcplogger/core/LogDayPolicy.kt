@@ -21,6 +21,10 @@ internal object LogDayPolicy {
         add(Calendar.DAY_OF_MONTH, 1)
     }.timeInMillis
 
+    /** Crash history: every row that is still on the phone, without rows from the future. */
+    fun untilNow(events: List<LogEvent>, nowMs: Long): List<LogEvent> =
+        events.filter { it.epochMillis <= nowMs + 60_000L }
+
     fun recentToday(events: List<LogEvent>, nowMs: Long): List<LogEvent> {
         val from = dayStart(nowMs)
         val until = nextMidnight(nowMs)

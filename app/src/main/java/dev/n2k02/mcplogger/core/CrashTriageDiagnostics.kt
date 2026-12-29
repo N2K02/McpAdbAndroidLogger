@@ -16,7 +16,8 @@ internal object CrashTriageDiagnostics {
 
     private fun failure(event: LogEvent): Boolean {
         val msg = event.message
-        return msg.contains("FATAL EXCEPTION", true) ||
+        return event.tag == "am_anr" ||
+            msg.contains("FATAL EXCEPTION", true) ||
             msg.contains("Fatal signal", true) ||
             msg.contains("ANR in ", true) ||
             (event.level in listOf("E", "F") && (
@@ -27,7 +28,8 @@ internal object CrashTriageDiagnostics {
     private fun signature(event: LogEvent): Pair<String, String> {
         val msg = event.message
         return when {
-            msg.contains("ANR in ", true) || msg.contains("not responding", true) ->
+            event.tag == "am_anr" ||
+                msg.contains("ANR in ", true) || msg.contains("not responding", true) ->
                 "anr" to "application_not_responding"
             signal.containsMatchIn(msg) -> "native_crash" to
                 ("signal_" + (signal.find(msg)?.groupValues?.get(1) ?: "unknown"))
@@ -69,11 +71,12 @@ internal object CrashTriageDiagnostics {
             evidence.isEmpty() -> "insufficient_evidence"
             else -> "events_detected"
         }).put("package_name", pkg)
-            .put("source", "bounded_on_demand_logcat")
+            .put("source", "android_crash_buffer_and_freeze_rows")
             .put("event_count", evidence.size)
             .put("signatures", rows)
-            .put("sampled_event_limit", 2000)
-            .put("coverage", "Recent Logcat only, not persistent crash history. " +
+            .put("sampled_event_limit", 1800)
+            .put("coverage", "Crashes for as long as Android's crash buffer holds them, also from " +
+                "earlier days, until a restart or a cleared Logcat. Freezes only while their rows last. " +
                 "App filters use verified UID and omit system-UID events even if they mention the package.")
             .put("notes", "Grouped signatures are heuristic. Absence of matches does not prove " +
                 "the app has not crashed. Raw stack traces, device paths and event messages are omitted.")
