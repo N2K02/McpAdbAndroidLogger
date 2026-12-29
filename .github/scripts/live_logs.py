@@ -65,12 +65,33 @@ def crash_history():
 
 def one_app():
     """Reading one UID must reach rows older than the latest 2,000."""
-    ui.adb("shell", "log -t LiveOwn first own row; seq 1 3000 | log -t LiveNoise")
-    time.sleep(2)
-    latest = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000")
-    rows = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -s LiveOwn:V *:S "
-                  "| tail -n 2000")
-    if "first own row" in latest or "first own row" not in rows:
+    def own_rows():
+        return ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -s LiveOwn:V '*:S' "
+                      "| tail -n 2000")
+
+    def latest_rows():
+        return ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000")
+
+    # Android drops rows that arrive faster than its log service reads them, so on a busy emulator one
+    # write proves nothing: first see that the row is stored, then write until newer rows bury it.
+    for _ in range(5):
+        ui.adb("shell", "log -t LiveOwn first own row")
+        time.sleep(1)
+        if "first own row" in own_rows():
+            break
+    else:
+        raise SystemExit("::error::The emulator did not store the test's own row")
+    for _ in range(6):
+        ui.adb("shell", "seq 1 3000 | log -t LiveNoise")
+        time.sleep(2)
+        latest = latest_rows()
+        if "first own row" not in latest:
+            break
+    else:
+        print("  noise rows among the latest 2,000:", latest.count("LiveNoise"))
+        raise SystemExit("::error::The noise did not bury the own row, so this check proves nothing")
+    if "first own row" not in own_rows():
+        print(ui.adb("shell", "logcat -g", check=False))
         raise SystemExit("::error::A filtered read does not reach past the latest rows")
     own = [r for r in ui.adb("shell", "logcat -b main -v uid -v epoch -d | "
            "grep -E '^ *[0-9.]+ +1000 ' | tail -n 5").splitlines() if r.strip()]
