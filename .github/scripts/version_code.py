@@ -7,6 +7,10 @@ import sys
 import urllib.request
 
 MAX_ANDROID_CODE = 2_100_000_000
+# A code is chosen when a build starts. A test build that starts while a stable build is still
+# running takes a later run number and would outrank that stable release, so phones on the test
+# build could not install it. Stable builds therefore jump ahead of the next free code.
+STABLE_HEADROOM = 50
 LEGACY_BASE = 100_000
 # Legacy GitHub-only updaters choose the highest experimental version
 # regardless of architecture. Keep all new ADB builds above Shizuku so the
@@ -30,7 +34,7 @@ def published_codes(releases, track=None):
         if match:
             yield LEGACY_BASE + int(match.group(1))
 
-def allocate(releases, run_number, track=None):
+def allocate(releases, run_number, track=None, stable=False):
     if track not in {None, "adb", "shizuku"}:
         raise ValueError("invalid release track")
     base = ADB_BASE if track == "adb" else LEGACY_BASE
@@ -38,6 +42,8 @@ def allocate(releases, run_number, track=None):
     if not 0 < run_number <= limit - base:
         raise ValueError("invalid GitHub run number")
     code = max(base + run_number, max(published_codes(releases, track), default=0) + 1)
+    if stable:
+        code += STABLE_HEADROOM
     if code > limit:
         raise ValueError(f"Android versionCode limit reached for {track or 'legacy'}")
     return code
@@ -83,6 +89,22 @@ def self_test():
         pass
     else:
         raise AssertionError("Shizuku must not enter the ADB range")
+    # A test build starting during a stable build sees the same releases and a later run number.
+    before = [{"tag_name": "experimental-pr-58-run-437", "body": "Version code: 100437"}]
+    stable, test = allocate(before, 438, stable=True), allocate(before, 439)
+    assert (stable, test) == (100488, 100439)
+    after = before + [{"tag_name": "v8.2", "body": f"Version code: {stable}"},
+                      {"tag_name": "experimental-pr-59-run-439", "body": f"Version code: {test}"}]
+    assert allocate(after, 440) == stable + 1
+    assert allocate(after, 441, stable=True) > allocate(after, 442)
+    # The same holds where run numbers have moved well past the published codes.
+    assert allocate(before, 900, stable=True) > allocate(before, 901)
+    try:
+        allocate([{"tag_name": "v1.0", "body": f"Version code: {MAX_ANDROID_CODE - 10}"}], 5, stable=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the headroom must not pass Android's limit")
 
 if __name__ == "__main__":
     try:
@@ -90,7 +112,8 @@ if __name__ == "__main__":
             self_test()
         elif len(sys.argv) == 3:
             self_test()
-            print(allocate(get_releases(sys.argv[1]), int(sys.argv[2]), os.environ.get("RELEASE_TRACK")))
+            print(allocate(get_releases(sys.argv[1]), int(sys.argv[2]), os.environ.get("RELEASE_TRACK"),
+                           stable=os.environ.get("GITHUB_EVENT_NAME") != "pull_request"))
         else:
             raise ValueError("usage: version_code.py OWNER/REPO RUN_NUMBER | --self-test")
     except Exception as exc:
