@@ -277,6 +277,8 @@ jobs:
           args=()
           if [ -n "${LOGGER_BASELINE_APK:-}" ]; then args=(--baseline "$LOGGER_BASELINE_APK"); fi
           python3 .github/scripts/verify-rust-apk.py "${APK_NAME:-$APP-$VERSION}.apk" "${args[@]}" | tee ui-tour/rust-apk-size.json
+          python3 .github/scripts/test_verify_adb_native_apk.py
+          python3 .github/scripts/verify-adb-native-apk.py "${APK_NAME:-$APP-$VERSION}.apk" arm64-v8a armeabi-v7a x86 x86_64 | tee ui-tour/adb-core-native-abis.txt
 
       - name: Enable emulator virtualization
         run: |

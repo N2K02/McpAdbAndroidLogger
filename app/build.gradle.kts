@@ -32,6 +32,7 @@ android {
             useLegacyPackaging = true
             keepDebugSymbols += "**/libcloudflared.so"
             keepDebugSymbols += "**/libtraceprocessor.so"
+            keepDebugSymbols += "**/libadb_frame_scan.so"
         }
     }
     compileOptions {
@@ -51,7 +52,7 @@ dependencies {
     implementation("dev.n2k02:theme:0.1.21")
     implementation("dev.n2k02:updater:0.1.54")
     implementation("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78")
-    implementation("dev.n2k02:adb-core:0.1.12")
+    implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
@@ -72,7 +73,7 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.54", "adb-core" to "0.1.12", "networkcore" to "0.1.0-exp-306c8ac99a78")
+        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.54", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-306c8ac99a78")
         check(found == approved) {
             "Shared N2K02 libraries must be pinned to approved versions: $approved (found $found)"
         }
@@ -163,3 +164,20 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     }
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
+
+val verifyAdbCoreArtifact = tasks.register("verifyAdbCoreArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == "278275a8e5525a84398c7fbde8a5e169d9b14776c8625bd67725bb6d37c137c1") { "ADB Core AAR checksum mismatch" }
+        logger.lifecycle("Verified exact ADB Core AAR digest $sha")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyAdbCoreArtifact) }
