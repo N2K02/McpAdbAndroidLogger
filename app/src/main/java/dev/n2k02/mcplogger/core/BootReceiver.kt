@@ -14,6 +14,9 @@ import dev.n2k02.mcplogger.adb.AdbRecoveryLifecycle
 import androidx.core.content.ContextCompat
 
 class BootReceiver : BroadcastReceiver() {
+    companion object {
+        internal const val RECOVERY_WORK_NAME = "adb-boot-recovery"
+    }
     override fun onReceive(context: Context, intent: Intent?) {
         if (!BootActionPolicy.accepts(intent?.action)) return
         val prefs = context.getSharedPreferences("mcp_logger", Context.MODE_PRIVATE)
@@ -33,7 +36,7 @@ class BootReceiver : BroadcastReceiver() {
         }
         if (AdbCoordinator.autoStart(context)) {
             WorkManager.getInstance(context).enqueueUniqueWork(
-                "adb-boot-recovery", ExistingWorkPolicy.REPLACE,
+                RECOVERY_WORK_NAME, ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<AdbRecoveryWorker>().build())
         }
     }

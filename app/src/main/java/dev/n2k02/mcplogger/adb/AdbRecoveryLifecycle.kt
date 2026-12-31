@@ -7,6 +7,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.n2k02.mcplogger.core.MonitorState
+import dev.n2k02.mcplogger.core.BootReceiver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,7 +115,7 @@ object AdbRecoveryLifecycle {
         healthJob?.cancel()
         healthJob = null
         scope.coroutineContext.cancelChildren()
-        RecoveryWork.cancel(context.applicationContext)
+        RecoveryWork.cancelOnShutdown(context.applicationContext)
     }
 }
 
@@ -141,6 +142,15 @@ internal object RecoveryWork {
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 NAME, ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<AdbWatchdogWorker>(15, TimeUnit.MINUTES).build())
+        }
+    }
+    // Disabling the watchdog is distinct from Quit, which cancels both named work paths.
+    fun cancelOnShutdown(context: Context) = cancelOnShutdown { name ->
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(name)
+    }
+    internal fun cancelOnShutdown(cancelWork: (String) -> Unit) {
+        listOf(NAME, BootReceiver.RECOVERY_WORK_NAME).forEach { name ->
+            runCatching { cancelWork(name) }
         }
     }
     fun cancel(context: Context) {

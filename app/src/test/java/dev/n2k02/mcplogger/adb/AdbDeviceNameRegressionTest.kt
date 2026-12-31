@@ -14,7 +14,7 @@ class AdbDeviceNameRegressionTest {
     @Test fun sharedLibraryPinIncludesFixedDeviceNameCallback() {
         val build = root().resolve("app/build.gradle.kts").readText()
         assertTrue(build.contains("dev.rikka.shizuku:api:13.1.5"))
-        assertTrue(build.contains("dev.n2k02:adb-core:0.1.8"))
+        assertTrue(build.contains("dev.n2k02:adb-core:0.1.11"))
         assertFalse(build.contains("dev.n2k02:adb-core:0.1.4"))
         assertTrue(root().resolve("app/src/main/java/dev/n2k02/mcplogger/shizuku/ShizukuSession.kt").isFile)
     }
