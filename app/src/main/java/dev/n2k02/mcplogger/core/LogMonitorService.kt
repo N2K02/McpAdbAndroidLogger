@@ -61,6 +61,7 @@ class LogMonitorService : Service() {
         // Guarded by readLock. Read-only diagnostic: one content-free signal when
         // actual capture uses the native parser (also proves minified APK linkage).
         private var nativeParserReported = false
+        @Volatile private var incidentContext: android.content.Context? = null
         private const val IDLE_CACHE_MILLIS = 5 * 60_000L
         private val idleHandler = android.os.Handler(android.os.Looper.getMainLooper())
         private val idleCleanup = Runnable {
@@ -154,6 +155,10 @@ class LogMonitorService : Service() {
                 val scannedAt = System.currentTimeMillis()
                 val snapshot = LogFoxParser.parseSnapshot(output)
                 val rows = snapshot.rows
+                incidentContext?.let { context ->
+                    runCatching { IncidentArchiveDevice.capture(context,rows,MonitorState.packageUids.value,
+                        scannedAt,"existing_logcat_read") }
+                }
                 if (snapshot.nativeRows > 0 && !nativeParserReported) {
                     nativeParserReported = true
                     android.util.Log.i("LoggerRust", "Native log snapshot parser active")
@@ -274,6 +279,7 @@ class LogMonitorService : Service() {
             return START_NOT_STICKY
         }
         DiagnosticProfileStore.load(applicationContext)
+        incidentContext = applicationContext
         // Android may restart a sticky foreground service without the original Intent.
         when (intent?.action ?: LOCAL_START) {
             CLEAR_DEVICE_LOGCAT -> {
@@ -453,6 +459,7 @@ class LogMonitorService : Service() {
             while (isActive) {
                 readLock.withLock { rotateDay(System.currentTimeMillis()) }
                 runCatching { McpAuditStore.prune(applicationContext) }
+                runCatching { IncidentArchiveDevice.store(applicationContext).cleanup() }
                 val now = System.currentTimeMillis()
                 delay((LogDayPolicy.nextMidnight(now) - now + 1000L).coerceAtLeast(1000L))
             }
@@ -465,6 +472,8 @@ class LogMonitorService : Service() {
      * route ends, right after a network change, or each minute while the tunnel is not healthy.
      * If Android stops this foreground service, the route eventually expires.
      */
+    private val incidentScanGate=IncidentScanGate()
+
     private fun ensureRelayHeartbeat() {
         watchDefaultNetwork()
         if (relayHeartbeatJob?.isActive == true) return
@@ -501,6 +510,30 @@ class LogMonitorService : Service() {
                             }
                         }
                     }
+                }
+                // Piggyback only on an already-active authenticated relay; no new
+                // job, connection attempt, wake lock or polling when disconnected.
+                if(StableMcpRelay.publicMcpUrl(applicationContext)!=null &&
+                    relayHeartbeat.incidentScanAllowed(SystemClock.elapsedRealtime(),QuickMcpTunnel.routeRenewedAt,
+                        StableMcpRelay.routeTtlMs,QuickMcpTunnel.isEdgeConnected(),networkWatch.available) &&
+                    IncidentArchiveDevice.periodic(applicationContext) && readLock.tryLock()) {
+                    try {
+                        if(incidentScanGate.permit(SystemClock.elapsedRealtime(),true,
+                            AdbTransport.isConnected&&AdbCoordinator.verified.value,
+                            MonitorState.active.value||MonitorState.mcpToolsInFlight.value.isNotEmpty(),
+                            AdbRecoverySettings.manuallyQuit(applicationContext))) {
+                            val output=withTimeoutOrNull(5_000L){
+                                AdbTransport.exec(IncidentScanGate.COMMAND,4_000L).getOrNull()
+                            }
+                            if(output!=null&&IncidentArchiveDevice.periodic(applicationContext)&&
+                                AdbTransport.isConnected&&AdbCoordinator.verified.value&&
+                                !AdbRecoverySettings.manuallyQuit(applicationContext)) {
+                                val rows=LogFoxParser.parseSnapshot(output).rows
+                                runCatching { IncidentArchiveDevice.capture(applicationContext,rows,
+                                    MonitorState.packageUids.value,System.currentTimeMillis(),"opt_in_heartbeat_crash_scan") }
+                            }
+                        }
+                    } finally { readLock.unlock() }
                 }
             }
         }

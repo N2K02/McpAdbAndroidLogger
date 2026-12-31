@@ -148,7 +148,7 @@ async function processState(s,request,env,now){
     if(count(s.pending)>=32)return failure("too_many_requests",429);
     const ticket=nonce();
     s.pending[await digest(ticket)]={client:a.get("client_id"),redirect:callback,challenge:a.get("code_challenge"),state,aud,scope:scope.trim()||SCOPE,expiry:now+APPROVAL,attempts:0};
-    return consent(ticket,"Authorize "+escapeHtml(c.name),"Requesting callback domain: <b>"+escapeHtml(new URL(callback).hostname)+"</b>. Grant this agent read-only access to Android diagnostic logs. Check the callback domain before approving. The agent does not receive your existing key.","Approve access",callback);
+    return consent(ticket,"Authorize "+escapeHtml(c.name),"Requesting callback domain: <b>"+escapeHtml(new URL(callback).hostname)+"</b>. Grant this agent read-only Android diagnostics; if locally enabled, it can save selected structured incident reports and acknowledge fully read reports for delayed private cleanup. This never clears Android system logs. Check the callback domain before approving. The agent does not receive your existing key.","Approve access",callback);
   }
   if(method!=="POST")return response(405,"POST required");
   if(path==="/oauth/register"){

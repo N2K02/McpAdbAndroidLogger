@@ -60,3 +60,18 @@ JNIEXPORT jintArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_learnNoi
     if(result)(*env)->SetIntArrayRegion(env,result,0,count,out);
     return result;
 }
+
+extern int32_t n2k02_incident_due(const int64_t*,size_t,int64_t,int64_t,int64_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_incidentDueNative(JNIEnv *env,jclass clazz,jlongArray rows,jlong wall,jlong elapsed,jlong boot){
+    (void)clazz;
+    if(!rows)return NULL;
+    jsize n=(*env)->GetArrayLength(env,rows);
+    if(n<0||n>192||n%3!=0)return NULL;
+    jlong values[192];jint out[64];
+    (*env)->GetLongArrayRegion(env,rows,0,n,values);
+    if((*env)->ExceptionCheck(env))return NULL;
+    if(n2k02_incident_due((const int64_t*)values,(size_t)n,(int64_t)wall,(int64_t)elapsed,(int64_t)boot,out,(size_t)n/3)!=0)return NULL;
+    jintArray result=(*env)->NewIntArray(env,n/3);
+    if(result)(*env)->SetIntArrayRegion(env,result,0,n/3,out);
+    return result;
+}

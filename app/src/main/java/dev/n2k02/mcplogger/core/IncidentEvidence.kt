@@ -1,0 +1,125 @@
+package dev.n2k02.mcplogger.core
+
+import org.json.JSONObject
+import java.security.MessageDigest
+
+/** Transient structured evidence only. No raw message, stack trace, contact,
+ * token, path, network address or unverified package is persisted. */
+internal object IncidentEvidence {
+    private const val MAX_ROWS=2000
+    private const val MAX_MARKERS=40
+    const val MAX_EVENT_AGE=7L*24*60*60*1000
+    private val process=Regex("""^Process: ([A-Za-z][A-Za-z0-9_.]*(?::[A-Za-z0-9_.-]+)?), PID: (\d{1,9})\s*$""")
+    private val anr=Regex("""\bANR in ([A-Za-z][A-Za-z0-9_.]*(?::[A-Za-z0-9_.-]+)?)\b""")
+    private val anrEvent=Regex("""^\[\d+,\d+,([A-Za-z][A-Za-z0-9_.]*(?::[A-Za-z0-9_.-]+)?),""")
+    private val signal=Regex("""\bFatal signal (\d{1,2})\b""")
+    private val throwable=Regex("""^\s*(?:Caused by:\s*)?([A-Za-z_$][A-Za-z0-9_$.]{0,119}(?:Exception|Error))(?::|\s|$)""")
+    private val frame=Regex("""^\s*at ([A-Za-z_$][A-Za-z0-9_$.]{1,150})\(([A-Za-z0-9_.-]{1,80}):(\d{1,6})\)\s*$""")
+    private val pkgPattern=Regex("""[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+""")
+    private fun packageOf(name:String)=name.substringBefore(':').takeIf { it.length<=120 && pkgPattern.matches(it) && SensitiveLogRedactor.redact(it)==it }
+    private fun verifiedPackage(name:String?,uids:Map<String,String>,uid:String,allowSystem:Boolean=false):String? {
+        val pkg=name?.let(::packageOf) ?: return null
+        val match=uids[pkg] ?: return null
+        return pkg.takeIf { match==uid || allowSystem && uid=="1000" }
+    }
+    private fun uniquePackage(uid:String,uids:Map<String,String>) =
+        uids.entries.filter { it.value==uid }.singleOrNull()?.key?.let(::packageOf)
+    private fun safeClass(value:String?,pkg:String?):String? =
+        value?.takeIf { it.length<=120 && SensitiveLogRedactor.redact(it)==it && (it.startsWith("java.")||it.startsWith("android.")||
+            it.startsWith("kotlin.")||it.startsWith("kotlinx.")||pkg!=null&&it.startsWith(pkg+".")) }
+    internal fun digest(value:String):String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    fun collect(events:List<LogEvent>,uids:Map<String,String>,now:Long,source:String):List<JSONObject>{
+        if(now<0)return emptyList()
+        val rows=events.takeLast(MAX_ROWS).filter{ it.epochMillis in (now-MAX_EVENT_AGE).coerceAtLeast(0)..now }
+            .sortedBy{it.epochMillis}
+        val found=ArrayList<JSONObject>()
+        for(i in rows.indices.reversed()){
+            if(found.size>=MAX_MARKERS)break
+            val e=rows[i]
+            val msg=e.message.take(500)
+            val kind=when{
+                e.tag=="AndroidRuntime"&&msg.startsWith("FATAL EXCEPTION") -> "java_crash"
+                e.tag=="libc"&&signal.containsMatchIn(msg) -> "native_crash"
+                e.tag=="ActivityManager"&&anr.containsMatchIn(msg) || e.tag=="am_anr"&&anrEvent.containsMatchIn(msg) -> "anr"
+                else->continue
+            }
+            if(!e.pid.matches(Regex("[0-9]{1,9}"))||!e.uid.matches(Regex("[0-9]{1,8}")))continue
+            val context=rows.subList(i,minOf(i+48,rows.size)).asSequence()
+                .takeWhile{it.epochMillis-e.epochMillis<=2_000}
+                .drop(1).filter{it.pid==e.pid&&it.uid==e.uid}.takeWhile{
+                    !(it.tag=="AndroidRuntime"&&it.message.startsWith("FATAL EXCEPTION"))
+                }.toList()
+            val declared=context.firstNotNullOfOrNull{r->process.matchEntire(r.message.take(250))?.let{
+                if(it.groupValues[2]==e.pid)it.groupValues[1] else null}}
+            val pkg=if(kind=="anr")verifiedPackage((anr.find(msg)?:anrEvent.find(msg))?.groupValues?.get(1),uids,e.uid,true)
+                else verifiedPackage(declared,uids,e.uid) ?: uniquePackage(e.uid,uids)
+            val exception=if(kind=="java_crash")context.firstNotNullOfOrNull{r->
+                safeClass(throwable.find(r.message.take(300))?.groupValues?.get(1),pkg)} else null
+            val signature=when(kind){
+                "java_crash"->exception?:"fatal_exception_class_unavailable"
+                "native_crash"->"signal_"+(signal.find(msg)?.groupValues?.get(1)?:"unknown")
+                else->"application_not_responding"
+            }
+            val frames=if(pkg!=null&&kind=="java_crash")context.mapNotNull{r->
+                frame.matchEntire(r.message.take(300))?.let{m->
+                    val method=m.groupValues[1]
+                    if(method.startsWith(pkg+".")&&SensitiveLogRedactor.redact(method)==method)method+":"+m.groupValues[3] else null
+                }}.distinct().take(3) else emptyList()
+            val id=digest("$kind|${e.epochMillis}|${e.uid}|${e.pid}")
+            // Event marker identity, not raw log lines or hash of secret text.
+            if(kind=="anr"&&pkg!=null&&found.any{it.optString("kind")=="anr"&&it.optString("package_name")==pkg&&
+                kotlin.math.abs(it.optLong("event_at_ms")-e.epochMillis)<=2_000})continue
+            found+=JSONObject().put("id",id).put("kind",kind).put("event_at_ms",e.epochMillis)
+                .put("captured_at_ms",now).put("signature",signature).put("package_name",pkg?:JSONObject.NULL)
+                .put("app_attribution",if(pkg==null)"unknown" else if(kind=="anr")"system_anr_mentions_installed_package" else if(declared!=null&&verifiedPackage(declared,uids,e.uid)==pkg)"process_line_matches_uid" else "unique_uid")
+                .put("app_frames",org.json.JSONArray(frames)).put("matched_context_rows",context.size)
+                .put("source",source).put("coverage", "Bounded retained Logcat; missing evidence may be overwritten or unavailable")
+                .put("cause_note","Observed symptom or exception, not a proven root cause")
+        }
+        return found.distinctBy{it.getString("id")}
+    }
+
+    private fun number(source:JSONObject,key:String):Any {
+        val n=source.opt(key) as? Number ?: return JSONObject.NULL
+        return n.takeIf{it.toDouble().isFinite()&&it.toDouble()>=0} ?: JSONObject.NULL
+    }
+    /** Explicit, selected-app health snapshot: never persist other app names or raw dumps. */
+    fun health(pkg:String,uid:String,uniqueUid:Boolean,now:Long,started:Long,metrics:Map<String,JSONObject>):JSONObject {
+        require(packageOf(pkg)==pkg&&uid.matches(Regex("[0-9]{1,8}"))&&started in 0..now)
+        val cpu=metrics["get_cpu_usage"]?:JSONObject()
+        val mem=metrics["get_memory_pressure"]?:JSONObject()
+        val bat=metrics["get_battery_diagnostics"]?:JSONObject()
+        val thermal=metrics["get_thermal_state"]?:JSONObject()
+        val runtime=metrics["get_app_runtime"]?:JSONObject()
+        val cpuRows=cpu.optJSONArray("processes")?:org.json.JSONArray()
+        val cpuValues=(0 until cpuRows.length().coerceAtMost(50)).mapNotNull{i->
+            val r=cpuRows.optJSONObject(i)?:return@mapNotNull null
+            val name=r.optString("process")
+            if(name!=pkg&&!name.startsWith("$pkg:"))null
+            else (r.opt("cpu_percent") as? Number)?.toDouble()?.takeIf{it.isFinite()&&it in 0.0..10000.0}
+        }
+        val power=bat.optJSONArray("estimated_power_since_charge")?:org.json.JSONArray()
+        val selected=if(uniqueUid)(0 until power.length().coerceAtMost(50)).mapNotNull{power.optJSONObject(it)}
+            .singleOrNull{it.optString("uid")==uid} else null
+        val evidence=JSONObject().put("app_cpu_percent_sum",cpuValues.takeIf{it.isNotEmpty()}?.sum()?:JSONObject.NULL)
+            .put("app_pss_kib",number(runtime,"total_pss_kib"))
+            .put("device_available_ram_kib",number(mem,"available_ram_kib")).put("device_swap_used_kib",number(mem,"swap_used_kib"))
+            .put("battery_level_percent",number(bat,"level_percent")).put("battery_temperature_c",number(bat,"temperature_c"))
+            .put("thermal_status_code",number(thermal,"thermal_status_code"))
+            .put("on_battery_ms_since_charge",number(bat,"on_battery_ms_since_charge"))
+            .put("screen_off_ms_since_charge",number(bat,"screen_off_ms_since_charge"))
+            .put("statistics_started_at",number(bat,"statistics_started_at"))
+            .put("app_estimated_mah_since_charge",selected?.let{number(it,"estimated_mah_since_charge")}?:JSONObject.NULL)
+            .put("app_cpu_ms_since_charge",selected?.let{number(it,"cpu_ms")}?:JSONObject.NULL)
+            .put("app_battery_attribution",if(!uniqueUid)"shared_uid_unknown" else if(selected==null)"not_available_in_bounded_estimates" else "android_uid_estimate")
+        return JSONObject().put("id",digest("health|$pkg|$now")).put("kind","health")
+            .put("event_at_ms",now).put("captured_at_ms",now).put("package_name",pkg)
+            .put("signature","selected_app_health_snapshot").put("window_start_ms",started)
+            .put("window_end_ms",now).put("health",evidence)
+            .put("source","existing_read_only_device_diagnostics")
+            .put("coverage","Sequential short snapshots and cumulative Android estimates; null means unavailable.")
+            .put("cause_note","CPU sample is not a sustained average. Cumulative energy is not current watts or proof of cause.")
+    }
+}

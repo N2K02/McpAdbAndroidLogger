@@ -4,6 +4,9 @@ smart summary in the signed release app."""
 from pathlib import Path
 import re
 import time
+import json
+import urllib.request
+import xml.etree.ElementTree as ET
 from collections import Counter
 
 import ui_tour as ui
@@ -153,6 +156,10 @@ ui.adb("shell", "for i in $(seq 1 60); do "
 ui.adb("shell", "printf 'FATAL EXCEPTION: main\\nProcess: com.example.live, PID: 1\\n"
        "java.lang.IllegalStateException: test\\n' | log -p e -t AndroidRuntime")
 tap("Logs")
+tap("Storage")
+tap("Save incident reports")
+ui.adb("shell","input","keyevent","KEYCODE_BACK")
+until("the Logs tab returns","Search",15)
 before = profile.sample(PKG)
 started = time.monotonic()
 tap("Search")
@@ -180,3 +187,44 @@ until("a repeated error is explained", "LiveTest keeps reporting", 10)
 tap("LiveTest keeps reporting")
 until("tapping it shows its rows", "60 shown", 10)
 print("PASS: live log test")
+
+
+# Actual signed APK incident protocol. Read the disposable emulator's generated
+# key only in memory; never print or persist it. Refuse real-device execution.
+assert ui.adb("shell","getprop","ro.kernel.qemu").strip()=="1", "Incident auth fixture is emulator-only"
+pref=ui.adb("shell","su","0","cat","/data/user/0/"+PKG+"/shared_prefs/mcp_logger.xml")
+token=next(n.text for n in ET.fromstring(pref).findall("string") if n.get("name")=="mcp_client_token")
+assert token and len(token)>20
+ui.adb("forward","tcp:18765","tcp:8765")
+try:
+    def call(name,args):
+        body=json.dumps({"jsonrpc":"2.0","id":91,"method":"tools/call","params":{"name":name,"arguments":args}}).encode()
+        req=urllib.request.Request("http://127.0.0.1:18765/mcp",data=body,
+             headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json"})
+        with urllib.request.urlopen(req,timeout=55) as response:
+            value=json.load(response)
+        assert "error" not in value and not value["result"].get("isError"),"Incident RPC failed: "+name
+        return json.loads(value["result"]["content"][0]["text"])
+    device=call("get_device_status",{})["device_id"]
+    lst=call("list_incident_reports",{"device_id":device})
+    assert lst["capture_enabled"] and lst["count"]>0,"No retained signed-app incident report"
+    item=next(r for r in lst["reports"] if r["kind"]=="java_crash" and r["signature"]=="java.lang.IllegalStateException")
+    args={"device_id":device,"report_id":item["id"]}
+    read=call("read_incident_report",args)
+    assert read["evidence"]["signature"]=="java.lang.IllegalStateException"
+    assert "private reason" not in json.dumps(read)
+    wrong=call("ack_incident_review",{**args,"review_receipt":"w"*40})
+    assert wrong["status"]=="review_receipt_required"
+    ackargs={**args,"review_receipt":read["review_receipt"]}
+    for _ in range(5):
+        marked=call("ack_incident_review",ackargs)
+        if marked["status"]=="pending_deletion":break
+        time.sleep(0.2)
+    assert marked["status"]=="pending_deletion"
+    assert marked["delete_eligible_at_ms"]-marked["reviewed_at_ms"]==72*60*60*1000
+    assert call("ack_incident_review",ackargs)["delete_eligible_at_ms"]==marked["delete_eligible_at_ms"]
+    assert "evidence" in call("read_incident_report",args),"Reviewed report removed before grace"
+    print("PASS: signed authenticated incident full-read receipt, idempotent review, 72h grace and retained evidence")
+finally:
+    ui.adb("forward","--remove","tcp:18765",check=False)
+    token=None

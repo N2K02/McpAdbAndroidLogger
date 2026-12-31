@@ -1,0 +1,123 @@
+package dev.n2k02.mcplogger.core
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class IncidentArchiveTest {
+    private var clock=IncidentClock(1_800_000_000_000L,100_000,10)
+    private var text:String?=null
+    private var n=0
+    private val principal=IncidentEvidence.digest("synthetic-reader")
+    private val other=IncidentEvidence.digest("different-reader")
+    private fun store(cap:Int=64)=IncidentArchive({text},{text=it},{clock},
+        { ("receipt-"+(++n)).padEnd(40,'x') },cap)
+    private fun report(tag:String,event:Long=clock.wall)=JSONObject().put("id",IncidentEvidence.digest(tag))
+        .put("kind","java_crash").put("signature","java.lang.IllegalStateException")
+        .put("event_at_ms",event).put("captured_at_ms",clock.wall).put("source","synthetic_fixture")
+    private fun count(a:IncidentArchive)=a.list(25,null).getInt("count")
+    private fun ack(a:IncidentArchive,r:JSONObject):JSONObject {
+        val id=r.getString("id");val read=a.read(id,principal)
+        a.delivered(read.delivery!!)
+        return a.acknowledge(id,read.body.getString("review_receipt"),principal)
+    }
+    @Test fun wholeReadReceiptMustBeDeliveredAndScoped() {
+        val a=store();val r=report("a");val id=r.getString("id")
+        a.append(listOf(r));val read=a.read(id,principal);val token=read.body.getString("review_receipt")
+        assertEquals("review_receipt_required",a.acknowledge(id,token,principal).getString("status"))
+        a.delivered(read.delivery!!)
+        assertEquals("review_receipt_required",a.acknowledge(id,token,other).getString("status"))
+        assertEquals("pending_deletion",a.acknowledge(id,token,principal).getString("status"))
+        assertNull(a.read(id,principal).delivery)
+        assertNotNull(a.read(id,principal).body.getJSONObject("evidence"))
+        assertFalse(text!!.contains(token)) // receipt secret never persisted in plaintext
+    }
+
+    @Test fun graceExactIdempotentRestartAndNoResurrection() {
+        val a=store();val r=report("a");val id=r.getString("id")
+        a.append(listOf(r));val read=a.read(id,principal);a.delivered(read.delivery!!)
+        val token=read.body.getString("review_receipt")
+        val marked=a.acknowledge(id,token,principal);val due=marked.getLong("delete_eligible_at_ms")
+        clock=clock.copy(wall=clock.wall+24*60*60*1000,elapsed=clock.elapsed+24*60*60*1000)
+        val restarted=store()
+        assertEquals(due,restarted.acknowledge(id,token,principal).getLong("delete_eligible_at_ms"))
+        clock=clock.copy(wall=due-1,elapsed=100_000+IncidentArchive.GRACE)
+        assertEquals(1,count(restarted))
+        clock=clock.copy(wall=due,elapsed=100_000+IncidentArchive.GRACE-1)
+        assertEquals(1,count(restarted))
+        clock=clock.copy(elapsed=100_000+IncidentArchive.GRACE)
+        assertEquals(0,count(restarted))
+        assertEquals(0,restarted.append(listOf(r)))
+    }
+
+    @Test fun staleReceiptAndRollbackNeverMarkOrDeleteEarly() {
+        val a=store();val r=report("a");a.append(listOf(r));val rd=a.read(r.getString("id"),principal);a.delivered(rd.delivery!!)
+        val token=rd.body.getString("review_receipt")
+        clock=clock.copy(wall=clock.wall-10)
+        assertEquals("review_receipt_expired",a.acknowledge(r.getString("id"),token,principal).getString("status"))
+        clock=clock.copy(wall=clock.wall+2*24*60*60*1000)
+        assertEquals("review_receipt_expired",a.acknowledge(r.getString("id"),token,principal).getString("status"))
+        val m=ack(a,r);clock=clock.copy(wall=m.getLong("delete_eligible_at_ms")+1000,elapsed=clock.elapsed)
+        assertEquals(1,count(a))
+        clock=clock.copy(wall=clock.wall-2*IncidentArchive.GRACE,elapsed=clock.elapsed+IncidentArchive.GRACE)
+        assertEquals(1,count(a))
+    }
+
+    @Test fun fullKeepsUnreadAndMarkedGraceDropsNewThenAllowsAfterCleanup() {
+        val a=store(2);val x=report("a");val y=report("b")
+        assertEquals(2,a.append(listOf(x,y)))
+        ack(a,x)
+        assertEquals(0,a.append(listOf(report("c"))))
+        assertEquals(1,a.list(25,null).getLong("capacity_drops"))
+        assertEquals(2,count(a))
+        clock=clock.copy(wall=clock.wall+IncidentArchive.GRACE,elapsed=clock.elapsed+IncidentArchive.GRACE)
+        assertEquals(1,count(a))
+        assertEquals(1,a.append(listOf(report("c"))))
+        assertEquals(2,count(a))
+    }
+
+    @Test fun paginationAndPathArgumentsRejectNonIds(){
+        val a=store();assertEquals(0,a.append(listOf(report("private").put("raw","private message"))));a.append(listOf(report("a"),report("b"),report("c")))
+        val page=a.list(1,null);val cursor=page.getString("next_cursor")
+        assertEquals(1,page.getJSONArray("reports").length())
+        assertEquals(2,a.list(25,cursor).getJSONArray("reports").length())
+        assertThrows(IllegalArgumentException::class.java){a.read("../logcat",principal)}
+        assertThrows(IllegalArgumentException::class.java){a.list(3,"../data")}
+        a.clearOwned()
+        assertEquals(0,count(a))
+        assertEquals(0,a.append(listOf(report("old"))))
+    }
+
+    @Test fun nativeBatchMatchesManagedGraceAndBoundaries(){
+        if(java.lang.Boolean.getBoolean("n2k02.native.required"))assertTrue(NativeLogRows.available)
+        val rng=kotlin.random.Random(11)
+        repeat(500){
+            val t=IncidentClock(clock.wall+rng.nextLong(-IncidentArchive.GRACE*2,IncidentArchive.GRACE*2),
+                clock.elapsed+rng.nextLong(-100_000,IncidentArchive.GRACE*2),rng.nextInt(-1,12).toLong())
+            val records=LongArray(64*3)
+            repeat(64){i->
+                records[i*3]=clock.wall+rng.nextLong(-IncidentArchive.GRACE,IncidentArchive.GRACE)
+                records[i*3+1]=rng.nextLong(0,IncidentArchive.GRACE)
+                records[i*3+2]=rng.nextInt(-1,12).toLong()
+            }
+            val result=NativeLogRows.incidentDue(records,t)
+            if(NativeLogRows.available){
+                assertNotNull(result)
+                repeat(64){i->assertEquals(if(IncidentArchive.due(records[i*3],records[i*3+1],records[i*3+2],t))1 else 0,result!![i])}
+            }
+        }
+    }
+
+    @Test fun optInScanGateBoundedNoBusyNoReconnectNoRollback() {
+        val g=IncidentScanGate()
+        assertFalse(g.permit(0,false,true,false,false))
+        assertFalse(g.permit(0,true,false,false,false))
+        assertFalse(g.permit(0,true,true,true,false))
+        assertFalse(g.permit(0,true,true,false,true))
+        assertTrue(g.permit(100,true,true,false,false))
+        assertFalse(g.permit(100+15*60_000-1,true,true,false,false))
+        assertTrue(g.permit(100+15*60_000,true,true,false,false))
+        assertFalse(g.permit(1,true,true,false,false))
+        assertFalse(g.permit(2,true,true,false,false))
+    }
+}

@@ -3,12 +3,12 @@ package dev.n2k02.mcplogger.core
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Stateless, read-only MCP Streamable HTTP over JSON-RPC. No remote shell access. */
+/** MCP Streamable HTTP: bounded read-only Android diagnostics plus a private incident review journal. No remote shell access. */
 internal object LocalMcpProtocol {
     const val VERSION = "2025-11-25"
     // Readable through the original get_device_status tool even when an MCP client
     // still has an old tools/list cache. Never starts a shell diagnostic.
-    const val CATALOG_REVISION = "2026-11-20-shizuku-transport-profile-1"
+    const val CATALOG_REVISION = "2027-01-01-private-incident-reports-1"
     private val names = listOf("get_device_status", "list_installed_apps", "get_live_logs",
         "search_logs", "get_crashes", "get_anrs", "get_cpu_usage",
         "get_frame_timing", "get_performance_snapshot", "get_decoder_surface_profile",
@@ -18,7 +18,10 @@ internal object LocalMcpProtocol {
         "get_surfaceflinger_perfetto", "list_logcat_profiles",
         "get_diagnostic_correlation", "get_app_runtime", "get_app_ops",
         "get_app_services", "get_app_audio_state", "get_app_jobs", "get_thermal_state",
-        "get_crash_triage", "get_device_capabilities")
+        "get_crash_triage", "get_device_capabilities", "list_incident_reports", "read_incident_report",
+        "ack_incident_review", "capture_health_incident")
+
+    internal val incidentTools = setOf("list_incident_reports","read_incident_report","ack_incident_review","capture_health_incident")
 
     internal fun builtInToolNames(): List<String> = names.toList()
 
@@ -33,7 +36,8 @@ internal object LocalMcpProtocol {
                 appsReader: (() -> List<String>)? = null,
                 performanceReader: ((String, JSONObject) -> JSONObject)? = null,
                 captureReader: ((DiagnosticLogcat.Options) -> List<LogEvent>)? = null,
-                deviceIdentity: JSONObject? = null): JSONObject? {
+                deviceIdentity: JSONObject? = null,
+                incidentReader: ((String,JSONObject)->JSONObject)? = null): JSONObject? {
         val id = req.opt("id") ?: JSONObject.NULL
         val method = req.optString("method")
         if (req.optString("jsonrpc") != "2.0" || method.isEmpty())
@@ -55,7 +59,25 @@ internal object LocalMcpProtocol {
                         val args = params.optJSONObject("arguments") ?: JSONObject()
                         if (args.has("device_id")) require(deviceIdentity != null &&
                             args.optString("device_id") == deviceIdentity.optString("device_id"))
-                        val output = readTool(name, args,
+                        if(name in incidentTools) {
+                            require(deviceIdentity!=null && args.opt("device_id") is String &&
+                                args.optString("device_id")==deviceIdentity.optString("device_id"))
+                            val allowed=when(name){
+                                "list_incident_reports"->setOf("device_id","limit","after")
+                                "read_incident_report"->setOf("device_id","report_id")
+                                "ack_incident_review"->setOf("device_id","report_id","review_receipt")
+                                else->setOf("device_id","package_name")
+                            }
+                            require(args.keys().asSequence().all{it in allowed})
+                            for(key in allowed-"limit") if(args.has(key))require(args.opt(key) is String)
+                            if(args.has("limit"))require(args.opt("limit") is Number&&args.optInt("limit") in 1..25)
+                            if(name in setOf("read_incident_report","ack_incident_review"))require(args.optString("report_id").matches(Regex("[a-f0-9]{64}")))
+                            if(name=="ack_incident_review")require(args.optString("review_receipt").length in 32..100)
+                            if(name=="capture_health_incident")require(PerformanceDiagnostics.validPackage(args.optString("package_name")))
+                        }
+                        val output = if(name in incidentTools) {
+                            incidentReader?.invoke(name,args)?:throw IllegalStateException("Incident archive unavailable")
+                        } else readTool(name, args,
                             auditReader, logsReader, appsReader, performanceReader, captureReader)
                         toolResult(withDevice(output, deviceIdentity), false)
                     } catch (e: IllegalArgumentException) {
@@ -136,7 +158,11 @@ internal object LocalMcpProtocol {
             "Inspect exact-app JobScheduler activity and restriction hints on demand",
             "Read thermal status and available CPU, GPU, skin and battery temperature summaries",
             "Group recent Logcat crash and ANR signatures without raw traces or false UID attribution",
-            "Discover supported Android diagnostic services and explain privilege limitations"
+            "Discover supported Android diagnostic services and explain privilege limitations",
+            "List bounded local private incident report metadata; explicit selected phone, no new capture",
+            "Read one complete structured incident report; receipt is only valid after a complete response",
+            "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
+            "Save an explicit bounded selected-app health report with contemporaneous CPU/RAM/battery/thermal evidence"
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->
@@ -206,8 +232,27 @@ internal object LocalMcpProtocol {
                             .put("description", "Frame budget 5-50 ms; 16.67 is 60 Hz and 8.33 is 120 Hz."))
                     }
                 }
+                if(name in incidentTools) {
+                    fields.put("device_id",JSONObject().put("type","string").put("description","Exact selected device_id from device status"))
+                    when(name) {
+                        "list_incident_reports" -> {
+                            fields.put("limit",JSONObject().put("type","integer").put("description","1-25 metadata records"))
+                            fields.put("after",JSONObject().put("type","string").put("description","Exact next_cursor from prior page"))
+                        }
+                        "read_incident_report","ack_incident_review" -> fields.put("report_id",JSONObject().put("type","string").put("description","Exact ID from list_incident_reports"))
+                        "capture_health_incident" -> fields.put("package_name",JSONObject().put("type","string").put("description","Exact installed app package"))
+                    }
+                    if(name=="ack_incident_review")fields.put("review_receipt",JSONObject().put("type","string").put("description","Receipt from a successfully read complete report"))
+                }
                 val schema = JSONObject().put("type", "object").put("properties", fields)
                     .put("additionalProperties", false)
+                if(name in incidentTools){
+                    val required=JSONArray().put("device_id")
+                    if(name=="read_incident_report"||name=="ack_incident_review")required.put("report_id")
+                    if(name=="ack_incident_review")required.put("review_receipt")
+                    if(name=="capture_health_incident")required.put("package_name")
+                    schema.put("required",required)
+                }
                 if (name == "search_logs") schema.put("required", JSONArray().put("query"))
                 if (name in setOf("get_frame_timing", "get_decoder_surface_profile", "get_app_runtime", "get_app_ops",
                         "get_app_services", "get_app_audio_state", "get_app_jobs"))

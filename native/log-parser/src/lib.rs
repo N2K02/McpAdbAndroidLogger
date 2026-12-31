@@ -311,3 +311,30 @@ fn learn_noise(rows:&[i32], shapes:&[i32], today:i32, out:&mut[i32])->Option<usi
         assert_eq!(learn_noise(&[1,2,31,1,2,31],&[],31,&mut out),None);
     }
 }
+
+// Reviewed incident grace decision, bounded inputs only, no filesystem access.
+// Same boot requires both clocks; a genuine later boot can use wall time.
+const INCIDENT_GRACE:i64=72*60*60*1000;
+fn incident_due(mark_wall:i64,mark_elapsed:i64,mark_boot:i64,wall:i64,elapsed:i64,boot:i64)->bool{
+    if mark_wall<0||mark_elapsed<0||wall<mark_wall||wall-mark_wall<INCIDENT_GRACE{return false}
+    if mark_boot>=0&&boot>=0&&boot>mark_boot{return true}
+    elapsed>=mark_elapsed&&elapsed-mark_elapsed>=INCIDENT_GRACE
+}
+#[no_mangle] pub unsafe extern "C" fn n2k02_incident_due(rows:*const i64,n:usize,wall:i64,elapsed:i64,boot:i64,out:*mut i32,m:usize)->i32{
+    if rows.is_null()||out.is_null()||n>192||n%3!=0||m!=n/3{return -1}
+    let input=unsafe{slice::from_raw_parts(rows,n)};
+    let result=unsafe{slice::from_raw_parts_mut(out,m)};
+    for (i,row) in input.chunks_exact(3).enumerate(){result[i]=incident_due(row[0],row[1],row[2],wall,elapsed,boot) as i32;}
+    0
+}
+#[cfg(test)]mod incident_tests{
+    use super::*;
+    #[test]fn grace_exact_and_rollback(){
+        assert!(!incident_due(100,20,1,100+INCIDENT_GRACE-1,20+INCIDENT_GRACE,1));
+        assert!(!incident_due(100,20,1,100+INCIDENT_GRACE,20+INCIDENT_GRACE-1,1));
+        assert!(incident_due(100,20,1,100+INCIDENT_GRACE,20+INCIDENT_GRACE,1));
+        assert!(!incident_due(100,20,1,90,20+INCIDENT_GRACE,1));
+        assert!(incident_due(100,20,1,100+INCIDENT_GRACE,0,2));
+        assert!(!incident_due(100,20,-1,100+INCIDENT_GRACE,0,-1));
+    }
+}

@@ -103,7 +103,7 @@ const safeText = value => typeof value === "string" ? value.replace(/[\x00-\x1f\
 const targetedTools = androidTools.map(tool => ({
   ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties,
     device_id: { type: "string", description: "Required exact phone ID from list_devices. Match the phone named by the user; do not guess or fall back." },
-  }, required: [...(tool.inputSchema.required ?? []), "device_id"] },
+  }, required: [...new Set([...(tool.inputSchema.required ?? []), "device_id"])] },
 }));
 const targetedNames = new Set(targetedTools.map(tool => tool.name));
 const identity = r => ({ device_id: r.device_id, device_name: r.device_name,

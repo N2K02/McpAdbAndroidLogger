@@ -307,7 +307,24 @@ object LocalMcpServer {
                 val started = System.nanoTime()
                 // Capability is checked for every request, not just at OAuth login.
                 // A cached remote tool name cannot bypass a disabled permission.
+                var incidentDelivery:IncidentArchive.Delivery?=null
+                val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
                 val result = LocalMcpProtocol.execute(request,
+                    incidentReader={name,args->
+                        val store=IncidentArchiveDevice.store(context)
+                        when(name){
+                            "list_incident_reports" -> store.list(args.optInt("limit",25),args.optString("after").takeIf{it.isNotEmpty()})
+                                .put("capture_enabled",IncidentArchiveDevice.enabled(context))
+                                .put("heartbeat_checks_enabled",IncidentArchiveDevice.periodic(context))
+                                .put("last_successful_heartbeat_scan_ms",IncidentArchiveDevice.lastScan(context))
+                            "read_incident_report" -> store.read(args.optString("report_id"),incidentPrincipal).let{
+                                incidentDelivery=it.delivery;it.body
+                            }
+                            "ack_incident_review" -> store.acknowledge(args.optString("report_id"),args.optString("review_receipt"),incidentPrincipal)
+                            "capture_health_incident" -> captureHealthIncident(context,args)
+                            else -> throw IllegalArgumentException()
+                        }
+                    },
                     deviceIdentity = McpDeviceIdentity.details(context),
                     logsReader = {
                         // The authenticated MCP worker thread may block while
@@ -373,11 +390,16 @@ object LocalMcpServer {
                 val responseBody = result?.toString().orEmpty()
                 if (result == null) respond(output, 202, "")
                 else respond(output, 200, responseBody, "application/json")
+                if(status=="OK")incidentDelivery?.let{delivery->
+                    // A receipt becomes usable only after successful complete write.
+                    runCatching{IncidentArchiveDevice.store(context).delivered(delivery)}
+                }
+                val incidentCall=request.optJSONObject("params")?.optString("name") in LocalMcpProtocol.incidentTools
                 // Capture the same response payload prepared for and written to
                 // this authenticated MCP connection. No HTTP/OAuth headers saved.
                 McpAuditStore.record(context, agent,
-                    String(data, StandardCharsets.UTF_8),
-                    responseBody, request.optString("method"),
+                    if(incidentCall) "[private incident operation]" else String(data, StandardCharsets.UTF_8),
+                    if(incidentCall) "[private incident response omitted]" else responseBody, request.optString("method"),
                     if (request.optString("method") == "tools/call")
                         request.optJSONObject("params")?.optString("name").orEmpty()
                     else request.optString("method"),
@@ -445,6 +467,45 @@ object LocalMcpServer {
             "style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         return if (type == "text/html") extra["Content-Security-Policy"] ?: fallback
             else fallback
+    }
+
+    private val healthIncidentLast=java.util.concurrent.atomic.AtomicLong(-1L)
+    private fun captureHealthIncident(context:Context,args:JSONObject):JSONObject {
+        if(!IncidentArchiveDevice.enabled(context))return JSONObject().put("status","capture_disabled")
+        val pkg=AppRuntimeDiagnostics.validate(args.optString("package_name",""))
+        val uids=MonitorState.packageUids.value
+        val uid=uids[pkg]?:return JSONObject().put("status","package_uid_unavailable")
+        val now=android.os.SystemClock.elapsedRealtime()
+        val previous=healthIncidentLast.get()
+        if(previous>=0 && now>=previous && now-previous<60_000L)return JSONObject().put("status","rate_limited")
+        if(!healthIncidentLast.compareAndSet(previous,now)||!diagnosticSlots.tryAcquire(250,TimeUnit.MILLISECONDS))
+            throw IllegalStateException("diagnostic_busy")
+        try {
+            val begin=System.currentTimeMillis()
+            val metrics=kotlinx.coroutines.runBlocking {
+                val result=linkedMapOf<String,JSONObject>()
+                kotlinx.coroutines.withTimeout(45_000L){
+                    suspend fun add(name:String,block:suspend()->JSONObject){
+                        try { result[name]=kotlinx.coroutines.withTimeoutOrNull(7_500L){block()}?:JSONObject().put("status","unavailable") }
+                        catch(e:kotlinx.coroutines.CancellationException){throw e}
+                        catch(_:Exception){result[name]=JSONObject().put("status","unavailable")}
+                    }
+                    add("get_cpu_usage"){PerformanceDiagnostics.cpu(pkg,20)}
+                    add("get_memory_pressure"){DeviceDiagnostics.memory()}
+                    add("get_app_runtime"){AppRuntimeDiagnostics.inspect(pkg)}
+                    add("get_battery_diagnostics"){DeviceDiagnostics.battery()}
+                    add("get_thermal_state"){OnDemandSystemDiagnostics.thermal()}
+                }
+                result
+            }
+            val end=System.currentTimeMillis()
+            if(!IncidentArchiveDevice.enabled(context)||!dev.n2k02.mcplogger.adb.AdbCoordinator.verified.value||
+                end<begin)return JSONObject().put("status","capture_unavailable")
+            val report=IncidentEvidence.health(pkg,uid,uids.values.count{it==uid}==1,end,begin,metrics)
+            val stored=IncidentArchiveDevice.appendHealth(context,report)
+            return JSONObject().put("status",if(stored==1)"saved" else "not_saved_capacity_or_duplicate")
+                .put("report_id",report.getString("id"))
+        } finally {diagnosticSlots.release()}
     }
 
     private fun respond(output: BufferedOutputStream, code: Int, text: String,

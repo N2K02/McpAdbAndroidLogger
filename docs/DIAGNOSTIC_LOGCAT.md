@@ -2,9 +2,9 @@
 
 ## On demand only
 
-Every remote MCP request executes a bounded, read-only snapshot and returns.
+Android diagnostic MCP requests execute bounded read-only snapshots and return. Private incident metadata/read/ack tools operate only on the app-private structured journal after local opt-in.
 There are **no MCP-triggered background monitors, timers, streams, or remote
-shell commands**. Android's circular Logcat buffers permit repeated snapshots;
+shell commands**. The local optional incident switch can reuse an already active verified heartbeat for narrow crash/ANR checks (at most every 15 minutes), with no new wake or shell connection. Android's circular Logcat buffers permit repeated snapshots;
 an agent may call again when it needs new evidence. A completed ADB request
 can take longer than 10 seconds on a slow or blocked transport; a universal
 10-second capture guarantee is not advertised.

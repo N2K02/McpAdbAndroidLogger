@@ -152,7 +152,7 @@ test("real OAuth consent and PKCE work with no phone; authenticated catalog requ
   const { access_token: token } = await tokenReply.json();
   assert.equal((await f.rpc("initialize", token)).status, 200);
   const catalog = await (await f.rpc("tools/list", token)).json();
-  assert.equal(catalog.result.tools.length, 30);
+  assert.equal(catalog.result.tools.length, 34);
   assert.ok(catalog.result.tools.slice(1).every(t => t.inputSchema.required.includes("device_id")));
   const list = await (await f.tool("list_devices", {}, token)).json();
   assert.deepEqual(JSON.parse(list.result.content[0].text), { devices: [] });
@@ -183,11 +183,15 @@ test("same OAuth token reaches only the named phone and is not sent to either ph
     const result = await (await f.tool("get_device_status", { device_id: id }, token)).json();
     assert.equal(JSON.parse(result.result.content[0].text).device_name, device);
   }
+  const saved = await (await f.tool("read_incident_report", {device_id:idA, report_id:"a".repeat(64)},token)).json();
+  assert.equal(JSON.parse(saved.result.content[0].text).device_id,idA);
+  const missingReview = await (await f.tool("ack_incident_review",{report_id:"a".repeat(64),review_receipt:"x".repeat(40)},token)).json();
+  assert.match(missingReview.error.message,/Select a phone/);
   assert.equal((await f.tool("get_device_status", { device_id: idB }, "invalid-token")).status, 401);
   f.states.get("devices").entries[idB].expiresAt = 1;
   const offline = await (await f.tool("get_device_status", { device_id: idB }, token)).json();
   assert.match(offline.error.message, /offline; no fallback/);
-  assert.deepEqual(hits, [["pixel.trycloudflare.com", "Bearer " + a], ["huawei.trycloudflare.com", "Bearer " + b]]);
+  assert.deepEqual(hits, [["pixel.trycloudflare.com", "Bearer " + a], ["huawei.trycloudflare.com", "Bearer " + b], ["pixel.trycloudflare.com", "Bearer " + a]]);
   assert.equal((await f.json("/server-rpc", { method: "tools/list" }, token)).status, 404);
   assert.equal((await f.json("/register-worker", {}, deviceKey)).status, 404);
 });

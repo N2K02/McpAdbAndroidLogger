@@ -5,10 +5,10 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-VERIFIED_EXP = "0.1.0-exp-15094e780544"
+VERIFIED_EXP = "0.1.0-exp-a75ac468a5bf"
 VERIFIED_SHA = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
-CORE_PIN = "0.1.0-exp-306c8ac99a78"
-CORE_SHA = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+CORE_PIN = "0.1.0-exp-0da0bf8b156e"
+CORE_SHA = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 
 def allowed_updater(version, minimum):
     return version == VERIFIED_EXP or (
@@ -24,8 +24,8 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertTrue(allowed_updater(VERIFIED_EXP, (0, 1, 54)))
         self.assertTrue(allowed_updater("0.1.54", (0, 1, 54)))
         self.assertTrue(allowed_updater("0.2.0", (0, 1, 54)))
-        for bad in ("0.1.53", "0.1.0", "0.1.0-exp-15094e780545",
-                    "0.1.0-exp-15094e780544-SNAPSHOT", "0.1.+", "latest.release", ""):
+        for bad in ("0.1.53", "0.1.0", "0.1.0-exp-15094e780544",
+                    "0.1.0-exp-a75ac468a5bf-SNAPSHOT", "0.1.+", "latest.release", ""):
             self.assertFalse(allowed_updater(bad, (0, 1, 54)), bad)
 
     def test_token_free_source(self):

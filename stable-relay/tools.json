@@ -801,5 +801,133 @@
         "type": "oauth2"
       }
     ]
+  },
+  {
+    "description": "List bounded local private incident report metadata; explicit selected phone, no new capture",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "description": "1-25 metadata records"
+        },
+        "after": {
+          "type": "string",
+          "description": "Exact next_cursor from prior page"
+        },
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id"
+      ]
+    },
+    "name": "list_incident_reports",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read one complete structured incident report; receipt is only valid after a complete response",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "report_id": {
+          "type": "string",
+          "description": "Exact ID from list_incident_reports"
+        },
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "report_id"
+      ]
+    },
+    "name": "read_incident_report",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "report_id": {
+          "type": "string",
+          "description": "Exact ID from list_incident_reports"
+        },
+        "review_receipt": {
+          "type": "string",
+          "description": "Receipt from a successfully read complete report"
+        },
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "report_id",
+        "review_receipt"
+      ]
+    },
+    "name": "ack_incident_review",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Save an explicit bounded selected-app health report with contemporaneous CPU/RAM/battery/thermal evidence",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "package_name": {
+          "type": "string",
+          "description": "Exact installed app package"
+        },
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "package_name"
+      ]
+    },
+    "name": "capture_health_incident",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
   }
 ]

@@ -27,6 +27,12 @@ internal object NativeLogRows {
     }
 
     @JvmStatic private external fun scan(input: String): IntArray?
+    @JvmStatic private external fun incidentDueNative(rows:LongArray,wall:Long,elapsed:Long,boot:Long):IntArray?
+    internal fun incidentDue(rows:LongArray,now:IncidentClock):IntArray? {
+        if(rows.size>192||rows.size%3!=0||!available)return null
+        val result=try{incidentDueNative(rows,now.wall,now.elapsed,now.boot)}catch(_:LinkageError){return null}
+        return result?.takeIf{it.size==rows.size/3&&it.all{v->v in 0..1}}
+    }
     @JvmStatic private external fun learnNoiseNative(rows:IntArray,shapes:IntArray,today:Int):IntArray?
 
     internal val noiseConfirmed = java.util.concurrent.atomic.AtomicBoolean(false)
