@@ -12,6 +12,8 @@ class SharedAdbHostAdapterContractTest {
         val src = root.resolve("src/main/java/dev/n2k02/mcplogger/adb/ShizukuHostAdapter.kt").readText()
         assertTrue(settings.contains("n2k02AdbCoreLibrary"))
         assertTrue(build.contains("dev.n2k02:adb-core:0.1.12"))
+        assertTrue(build.contains("dev.n2k02:updater:0.1.54"))
+        assertTrue(build.contains("\"updater\" to \"0.1.54\""))
         assertTrue(build.contains("dev.rikka.shizuku:api:13.1.5"))
         assertTrue(src.contains("ShizukuSession("))
         assertTrue(src.contains("AdbRecoverySettings."))
