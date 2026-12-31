@@ -66,7 +66,10 @@ internal object IncidentArchiveDevice {
         val reports=IncidentEvidence.collect(rows,uids,now,source).filter{it.optLong("event_at_ms")>=latestWindow}
         synchronized(this) {
             if(!enabled(c)||(source=="opt_in_heartbeat_crash_scan"&&!periodic(c)))return
-            if(reports.isNotEmpty())store(c).append(reports)
+            if(reports.isNotEmpty()){
+                val added=store(c).append(reports)
+                android.util.Log.i("LoggerIncident","Structured incident capture: candidates=${reports.size}, stored=$added")
+            }
             if(source=="opt_in_heartbeat_crash_scan")prefs(c).edit().putLong("heartbeat_cursor_ms",now).apply()
         }
     }

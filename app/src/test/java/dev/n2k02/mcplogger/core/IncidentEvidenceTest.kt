@@ -34,6 +34,31 @@ class IncidentEvidenceTest {
             mapOf("com.example.app" to "10100"),t+10,"synthetic")
         assertEquals(1,p.size);assertTrue(p.single().isNull("package_name"))
     }
+    @Test fun AndroidNamedUidsAndNumericAliasesGroupWithoutFalseAttribution(){
+        val rows=listOf(LogFoxParser.parse("1800000000.001 shell 123 123 E AndroidRuntime: FATAL EXCEPTION: main")!!,
+            LogFoxParser.parse("1800000000.002 2000 123 123 E AndroidRuntime: java.lang.IllegalStateException: private")!!,
+            row(10,"AndroidRuntime","FATAL EXCEPTION: main",uid="u0_a100"),
+            row(11,"AndroidRuntime","Process: com.example.app, PID: 123",uid="10100"),
+            row(12,"AndroidRuntime","java.lang.NullPointerException: private",uid="u0_a100"),
+            row(30,"AndroidRuntime","FATAL EXCEPTION: main",uid="u0_i12"),
+            row(31,"AndroidRuntime","Process: com.example.app, PID: 123",uid="u0_i12"),
+            row(40,"ActivityManager","ANR in com.example.app",uid="system"),
+            row(50,"AndroidRuntime","FATAL EXCEPTION: main",uid="untrusted-secret"))
+        val p=IncidentEvidence.collect(rows,mapOf("com.example.app" to "10100"),t+60,"existing_logcat_read")
+        assertEquals(4,p.size)
+        assertTrue(p.last().isNull("package_name"))
+        assertEquals("java.lang.IllegalStateException",p.last().getString("signature"))
+        assertEquals("com.example.app",p[2].getString("package_name"))
+        assertTrue(p[1].isNull("package_name"))
+        assertEquals("com.example.app",p[0].getString("package_name"))
+        assertEquals("110100",IncidentEvidence.uidIdentity("u1_a100"))
+        assertEquals("0",IncidentEvidence.uidIdentity("root"))
+        assertNull(IncidentEvidence.uidIdentity("u0_a12345"))
+        var journal:String?=null
+        val a=IncidentArchive({journal},{journal=it},{IncidentClock(t+60,100,1)})
+        assertEquals(4,a.append(p))
+        assertFalse(journal!!.contains("private"));assertFalse(journal!!.contains("u0_i12"))
+    }
     @Test fun nativeAndAnrMarkersAndDuplicateAnr(){
         val p=IncidentEvidence.collect(listOf(row(1,"libc","Fatal signal 11 (SIGSEGV)"),
             row(10,"ActivityManager","ANR in com.example.app",uid="1000"),

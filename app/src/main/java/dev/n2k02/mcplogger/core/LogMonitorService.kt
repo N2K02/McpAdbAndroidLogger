@@ -157,7 +157,9 @@ class LogMonitorService : Service() {
                 val rows = snapshot.rows
                 incidentContext?.let { context ->
                     runCatching { IncidentArchiveDevice.capture(context,rows,MonitorState.packageUids.value,
-                        scannedAt,"existing_logcat_read") }
+                        scannedAt,"existing_logcat_read") }.onFailure {
+                        android.util.Log.w("LoggerIncident","Structured incident capture unavailable")
+                    }
                 }
                 if (snapshot.nativeRows > 0 && !nativeParserReported) {
                     nativeParserReported = true

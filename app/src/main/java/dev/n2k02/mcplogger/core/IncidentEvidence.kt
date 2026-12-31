@@ -16,14 +16,29 @@ internal object IncidentEvidence {
     private val throwable=Regex("""^\s*(?:Caused by:\s*)?([A-Za-z_$][A-Za-z0-9_$.]{0,119}(?:Exception|Error))(?::|\s|$)""")
     private val frame=Regex("""^\s*at ([A-Za-z_$][A-Za-z0-9_$.]{1,150})\(([A-Za-z0-9_.-]{1,80}):(\d{1,6})\)\s*$""")
     private val pkgPattern=Regex("""[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+""")
+    // Android logcat -v uid can print numeric IDs or Android account names.
+    // Only documented numeric/app mappings are used for package attribution.
+    // Unknown/isolated account names may identify context, never a package.
+    private val numericUid=Regex("[0-9]{1,9}")
+    private val namedAppUid=Regex("u([0-9]{1,4})_a([0-9]{1,4})")
+    private val opaqueUid=Regex("u[0-9]{1,4}_[is][0-9]{1,5}")
+    internal fun uidIdentity(raw:String):String? {
+        if(numericUid.matches(raw))return raw.toLong().toString()
+        when(raw){ "root"->return "0";"system"->return "1000";"shell"->return "2000" }
+        namedAppUid.matchEntire(raw)?.let{m->
+            return (m.groupValues[1].toLong()*100_000+10_000+m.groupValues[2].toLong()).toString()
+        }
+        return raw.takeIf(opaqueUid::matches)
+    }
     private fun packageOf(name:String)=name.substringBefore(':').takeIf { it.length<=120 && pkgPattern.matches(it) && SensitiveLogRedactor.redact(it)==it }
     private fun verifiedPackage(name:String?,uids:Map<String,String>,uid:String,allowSystem:Boolean=false):String? {
         val pkg=name?.let(::packageOf) ?: return null
+        if(!numericUid.matches(uid))return null
         val match=uids[pkg] ?: return null
         return pkg.takeIf { match==uid || allowSystem && uid=="1000" }
     }
     private fun uniquePackage(uid:String,uids:Map<String,String>) =
-        uids.entries.filter { it.value==uid }.singleOrNull()?.key?.let(::packageOf)
+        if(!numericUid.matches(uid))null else uids.entries.filter { it.value==uid }.singleOrNull()?.key?.let(::packageOf)
     private fun safeClass(value:String?,pkg:String?):String? =
         value?.takeIf { it.length<=120 && SensitiveLogRedactor.redact(it)==it && (it.startsWith("java.")||it.startsWith("android.")||
             it.startsWith("kotlin.")||it.startsWith("kotlinx.")||pkg!=null&&it.startsWith(pkg+".")) }
@@ -45,16 +60,17 @@ internal object IncidentEvidence {
                 e.tag=="ActivityManager"&&anr.containsMatchIn(msg) || e.tag=="am_anr"&&anrEvent.containsMatchIn(msg) -> "anr"
                 else->continue
             }
-            if(!e.pid.matches(Regex("[0-9]{1,9}"))||!e.uid.matches(Regex("[0-9]{1,8}")))continue
+            val identity=uidIdentity(e.uid)?:continue
+            if(!e.pid.matches(Regex("[0-9]{1,9}")))continue
             val context=rows.subList(i,minOf(i+48,rows.size)).asSequence()
                 .takeWhile{it.epochMillis-e.epochMillis<=2_000}
-                .drop(1).filter{it.pid==e.pid&&it.uid==e.uid}.takeWhile{
+                .drop(1).filter{it.pid==e.pid&&uidIdentity(it.uid)==identity}.takeWhile{
                     !(it.tag=="AndroidRuntime"&&it.message.startsWith("FATAL EXCEPTION"))
                 }.toList()
             val declared=context.firstNotNullOfOrNull{r->process.matchEntire(r.message.take(250))?.let{
                 if(it.groupValues[2]==e.pid)it.groupValues[1] else null}}
-            val pkg=if(kind=="anr")verifiedPackage((anr.find(msg)?:anrEvent.find(msg))?.groupValues?.get(1),uids,e.uid,true)
-                else verifiedPackage(declared,uids,e.uid) ?: uniquePackage(e.uid,uids)
+            val pkg=if(kind=="anr")verifiedPackage((anr.find(msg)?:anrEvent.find(msg))?.groupValues?.get(1),uids,identity,true)
+                else verifiedPackage(declared,uids,identity) ?: uniquePackage(identity,uids)
             val exception=if(kind=="java_crash")context.firstNotNullOfOrNull{r->
                 safeClass(throwable.find(r.message.take(300))?.groupValues?.get(1),pkg)} else null
             val signature=when(kind){
@@ -67,13 +83,13 @@ internal object IncidentEvidence {
                     val method=m.groupValues[1]
                     if(method.startsWith(pkg+".")&&SensitiveLogRedactor.redact(method)==method)method+":"+m.groupValues[3] else null
                 }}.distinct().take(3) else emptyList()
-            val id=digest("$kind|${e.epochMillis}|${e.uid}|${e.pid}")
+            val id=digest("$kind|${e.epochMillis}|${identity}|${e.pid}")
             // Event marker identity, not raw log lines or hash of secret text.
             if(kind=="anr"&&pkg!=null&&found.any{it.optString("kind")=="anr"&&it.optString("package_name")==pkg&&
                 kotlin.math.abs(it.optLong("event_at_ms")-e.epochMillis)<=2_000})continue
             found+=JSONObject().put("id",id).put("kind",kind).put("event_at_ms",e.epochMillis)
                 .put("captured_at_ms",now).put("signature",signature).put("package_name",pkg?:JSONObject.NULL)
-                .put("app_attribution",if(pkg==null)"unknown" else if(kind=="anr")"system_anr_mentions_installed_package" else if(declared!=null&&verifiedPackage(declared,uids,e.uid)==pkg)"process_line_matches_uid" else "unique_uid")
+                .put("app_attribution",if(pkg==null)"unknown" else if(kind=="anr")"system_anr_mentions_installed_package" else if(declared!=null&&verifiedPackage(declared,uids,identity)==pkg)"process_line_matches_uid" else "unique_uid")
                 .put("app_frames",org.json.JSONArray(frames)).put("matched_context_rows",context.size)
                 .put("source",source).put("coverage", "Bounded retained Logcat; missing evidence may be overwritten or unavailable")
                 .put("cause_note","Observed symptom or exception, not a proven root cause")
