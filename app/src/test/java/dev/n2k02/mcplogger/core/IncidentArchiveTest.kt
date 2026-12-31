@@ -119,5 +119,9 @@ class IncidentArchiveTest {
         assertTrue(g.permit(100+15*60_000,true,true,false,false))
         assertFalse(g.permit(1,true,true,false,false))
         assertFalse(g.permit(2,true,true,false,false))
+        assertTrue(IncidentScanGate.attemptAllowed(0,100))
+        assertFalse(IncidentScanGate.attemptAllowed(100,100+15*60_000-1))
+        assertTrue(IncidentScanGate.attemptAllowed(100,100+15*60_000))
+        assertFalse(IncidentScanGate.attemptAllowed(100,90))
     }
 }

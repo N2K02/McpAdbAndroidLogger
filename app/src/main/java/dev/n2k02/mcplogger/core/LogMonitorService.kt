@@ -521,7 +521,8 @@ class LogMonitorService : Service() {
                         if(incidentScanGate.permit(SystemClock.elapsedRealtime(),true,
                             AdbTransport.isConnected&&AdbCoordinator.verified.value,
                             MonitorState.active.value||MonitorState.mcpToolsInFlight.value.isNotEmpty(),
-                            AdbRecoverySettings.manuallyQuit(applicationContext))) {
+                            AdbRecoverySettings.manuallyQuit(applicationContext)) &&
+                            IncidentArchiveDevice.reserveHeartbeatAttempt(applicationContext,System.currentTimeMillis())) {
                             val output=withTimeoutOrNull(5_000L){
                                 AdbTransport.exec(IncidentScanGate.COMMAND,4_000L).getOrNull()
                             }

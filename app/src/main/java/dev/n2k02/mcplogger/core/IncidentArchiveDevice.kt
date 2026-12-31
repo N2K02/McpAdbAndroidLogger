@@ -46,6 +46,14 @@ internal object IncidentArchiveDevice {
         )
         instance=archive;return archive
     }
+    @Synchronized fun reserveHeartbeatAttempt(c:Context,wall:Long):Boolean{
+        if(!periodic(c))return false
+        val previous=prefs(c).getLong("heartbeat_attempt_ms",0)
+        if(!IncidentScanGate.attemptAllowed(previous,wall))return false
+        // Commit before the bounded shell read so a process restart cannot reset
+        // the 15-minute rate limit. Disk failure safely denies the scan.
+        return runCatching{prefs(c).edit().putLong("heartbeat_attempt_ms",wall).commit()}.getOrDefault(false)
+    }
     fun lastScan(c:Context):Any = prefs(c).getLong("heartbeat_cursor_ms",0).takeIf{it>0}?:JSONObject.NULL
     fun status(c:Context)=store(c).list(5,null).put("capture_enabled",enabled(c)).put("heartbeat_checks_enabled",periodic(c))
         .put("last_successful_heartbeat_scan_ms",lastScan(c))
@@ -80,6 +88,8 @@ internal class IncidentScanGate {
         last=now;return true
     }
     companion object {
+        internal fun attemptAllowed(previous:Long,now:Long)=now>0 &&
+            (previous<=0 || now>=previous && now-previous>=15*60_000L)
         // Filter system/event ANR rows first then crash-only context. Strictly fixed,
         // bounded output, no caller interpolation or system clearing.
         const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b crash -v uid -v epoch -d -t 300"
