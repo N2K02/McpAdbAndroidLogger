@@ -49,18 +49,42 @@ def crash_history():
     history = "".join(re.findall(r'"([^"]*)"', constant))
     victim = "com.android.settings"
     ui.adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+    pids = ui.adb("shell", "pidof", victim).split()
+    if not pids or any(not pid.isdigit() for pid in pids):
+        raise SystemExit("::error::Test crash victim has no verified running process")
+    markers = [f"Process: {victim}, PID: {pid}" for pid in pids]
+    def has_marker(rows):
+        return any(
+            re.search(re.escape(marker) + r"(?![0-9])", rows) for marker in markers
+        )
+    def has_crash(rows):
+        return "FATAL EXCEPTION" in rows and has_marker(rows)
     ui.adb("shell", "am", "crash", victim)
-    time.sleep(3)
-    ui.adb("shell", "seq 1 3000 | log -t LiveNoise")
-    time.sleep(2)
-    latest = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000")
-    if "FATAL EXCEPTION" in latest:
+    # First prove the actual test crash reached retained logs and the latest window.
+    # A slow emulator/logd may not have committed it at a fixed three-second delay.
+    for _ in range(15):
+        time.sleep(1)
+        latest = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000")
+        if has_crash(latest):
+            break
+    else:
+        raise SystemExit("::error::The emulator did not retain the triggered test crash")
+    # As in one_app(), logd can drop burst writes; use bounded batches until the
+    # identified crash, not some unrelated fatal event, leaves the latest window.
+    for _ in range(6):
+        ui.adb("shell", "seq 1 3000 | log -t LiveNoise")
+        time.sleep(2)
+        latest = ui.adb("shell", "logcat -b main -b system -b crash -v uid -v epoch -d -t 2000")
+        if not has_marker(latest):
+            break
+    else:
+        print("  noise rows among the latest 2,000:", latest.count("LiveNoise"))
         raise SystemExit("::error::The noise did not bury the crash, so this check proves nothing")
     found = ui.adb("shell", history)
-    if "FATAL EXCEPTION" not in found or f"Process: {victim}" not in found:
+    if not has_crash(found):
         print(found[-3000:])
-        raise SystemExit("::error::The crash history misses a crash that Android still holds")
-    print("OK: the crash is found behind 3,000 newer rows, where the latest 2,000 rows miss it")
+        raise SystemExit("::error::The crash history misses the exact PID crash that Android still holds")
+    print("OK: the identified real crash is found where the latest 2,000 rows miss it")
     ui.adb("shell", "input", "keyevent", "KEYCODE_HOME")
 
 
