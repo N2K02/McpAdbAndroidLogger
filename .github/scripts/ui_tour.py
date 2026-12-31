@@ -39,6 +39,31 @@ def find(text):
     return (exact or hits or [None])[-1]
 
 
+
+def consent_switch(tree, package, label):
+    """Resolve an exact Compose virtual label to its real same-tree toggle.
+
+    Description-only synthetic children have no checked state. Never select
+    an adjacent control, a foreign node, stale coordinates or ambiguous target.
+    """
+    parents = {child: parent for parent in tree for child in parent}
+    matches = set()
+    for leaf in tree:
+        if leaf.get("content-desc") != label or leaf.get("package") != package:
+            continue
+        candidate = leaf
+        while candidate is not None and candidate.get("package") == package:
+            if candidate.get("checkable") == "true":
+                bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", candidate.get("bounds", ""))
+                if candidate.get("enabled") == "true" and bounds:
+                    x1, y1, x2, y2 = map(int, bounds.groups())
+                    if x2 > x1 and y2 > y1:
+                        matches.add(candidate)
+                break
+            candidate = parents.get(candidate)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def wait_for(text, seconds=12):
     end = time.time() + seconds
     while True:

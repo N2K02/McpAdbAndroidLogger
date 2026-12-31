@@ -39,6 +39,7 @@ jobs:
           bash .github/scripts/build-log-parser.sh host "$PWD/build/rust-log-host" "$PWD/build/rust-log-host-cargo"
           python3 -m unittest discover -s .github/scripts -p test_verify_rust_apk.py
           python3 -m unittest discover -s .github/scripts -p test_native_profile.py
+          python3 -m unittest discover -s .github/scripts -p test_ui_consent_switch.py
 
       - name: Test MCP gateway
         run: |

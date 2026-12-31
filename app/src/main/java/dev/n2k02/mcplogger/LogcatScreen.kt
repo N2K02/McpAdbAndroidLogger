@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -30,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -810,13 +812,17 @@ private fun IncidentArchiveCard(context: android.content.Context) {
     ElevatedCard(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp)){
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Private incident reports",style=MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text("Save structured crash and health evidence",Modifier.weight(1f))
-                Switch(checked=enabled,modifier=Modifier.semantics{contentDescription="Save incident reports"},onCheckedChange={
+            Row(Modifier.fillMaxWidth().toggleable(value=enabled,role=Role.Switch,onValueChange={
                     dev.n2k02.mcplogger.core.IncidentArchiveDevice.setEnabled(app,it)
-                    enabled=it;periodic=dev.n2k02.mcplogger.core.IncidentArchiveDevice.periodic(app);revision++
-                })
+                    enabled=dev.n2k02.mcplogger.core.IncidentArchiveDevice.enabled(app)
+                    periodic=dev.n2k02.mcplogger.core.IncidentArchiveDevice.periodic(app);revision++
+                }).semantics{contentDescription="Save incident reports"},
+                verticalAlignment=Alignment.CenterVertically){
+                Text("Save structured crash and health evidence",Modifier.weight(1f))
+                Switch(checked=enabled,onCheckedChange=null)
             }
+            Text(if(enabled)"Incident capture enabled" else "Incident capture disabled",
+                style=MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text("Check crashes while connected (15 min)",Modifier.weight(1f))
                 Switch(checked=periodic,enabled=enabled,modifier=Modifier.semantics{contentDescription="Periodic incident checks"},onCheckedChange={

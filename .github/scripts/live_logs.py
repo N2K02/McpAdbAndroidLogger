@@ -157,13 +157,13 @@ ui.adb("shell", "printf 'FATAL EXCEPTION: main\\nProcess: com.example.live, PID:
        "java.lang.IllegalStateException: test\\n' | log -p e -t AndroidRuntime")
 tap("Logs")
 tap("Storage")
-node=ui.wait_for("Save incident reports")
-assert node is not None and node.get("checkable")=="true","Incident opt-in switch not exposed"
-if node.get("checked")!="true":
-    ui.tap(node)
-node=ui.wait_for("Save incident reports")
-assert node is not None and node.get("checked")=="true","Incident archive opt-in did not enable"
-print("OK: signed archive UI opt-in enabled",flush=True)
+until("archive is disabled by default","Incident capture disabled",15)
+node=ui.consent_switch(ui.nodes(),PKG,"Save incident reports")
+assert node is not None and node.get("checked")=="false","Incident opt-in actionable switch not exposed"
+ui.tap(node)
+until("signed archive opt-in visibly enabled","Incident capture enabled",15)
+node=ui.consent_switch(ui.nodes(),PKG,"Save incident reports")
+assert node is not None and node.get("checked")=="true","Incident opt-in did not enable the actual switch"
 ui.adb("shell","input","keyevent","KEYCODE_BACK")
 until("the Logs tab returns","Search",15)
 before = profile.sample(PKG)
