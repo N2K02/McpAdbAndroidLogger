@@ -66,6 +66,23 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         }
     }
 }
+// The shared theme calls Material3 expressive APIs whose ABI can change between alphas.
+// Inspect resolved artifacts, not just the version declared in dependencies.
+val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
+    doLast {
+        val expected = "1.6.0-alpha03"
+        for (classpath in listOf("debugCompileClasspath", "debugRuntimeClasspath",
+                "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val material3 = configurations.getByName(classpath).incoming.resolutionResult
+                .allComponents.mapNotNull { it.moduleVersion }
+                .filter { it.group == "androidx.compose.material3" &&
+                    it.name in setOf("material3", "material3-android") }
+            check(material3.isNotEmpty() && material3.all { it.version == expected }) {
+                "$classpath resolved $material3; expected Material3 $expected for shared-theme ABI"
+            }
+        }
+    }
+}
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
-    dependsOn(verifySharedLibraries)
+    dependsOn(verifySharedLibraries, verifyComposeMaterial3RuntimeAbi)
 }

@@ -9,10 +9,11 @@ test -s "$APK"
 PACKAGE="dev.n2k02.mcplogger"
 ACTIVITY="$PACKAGE/.MainActivity"
 adb install -r "$APK"
+mkdir -p ui-tour
 for attempt in 1 2 3; do
   adb shell am force-stop "$PACKAGE" || true
   adb logcat -c
-  adb shell am start -W -n "$ACTIVITY"
+  adb shell am start -W -n "$ACTIVITY" | tee "ui-tour/launch-$attempt.txt"
   sleep 4
   PID=$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)
   if [ -z "$PID" ]; then
@@ -65,3 +66,5 @@ adb forward --remove tcp:18765
 echo 'Signed minified APK: 3 successful cold launches plus background foreground-service MCP smoke test'
 python3 .github/scripts/ui_tour.py "$PACKAGE" .github/scripts/ui_tour.txt
 PYTHONPATH=.github/scripts python3 .github/scripts/live_logs.py
+PYTHONPATH=.github/scripts python3 -m unittest discover -s .github/scripts -p test_reliability_smoke.py
+python3 .github/scripts/reliability_smoke.py "$PACKAGE"
