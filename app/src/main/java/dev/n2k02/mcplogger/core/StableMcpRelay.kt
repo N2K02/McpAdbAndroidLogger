@@ -5,9 +5,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.InputStream
-import java.net.HttpURLConnection
+import dev.n2k02.networkcore.ArneHttp
+import dev.n2k02.networkcore.ArneHttpDiagnostics
 import java.net.URI
-import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 
 /**
  * Optional stable Cloudflare Workers facade for the embedded Quick Tunnel.
@@ -27,7 +29,20 @@ object StableMcpRelay {
     /** How long the Worker keeps a route without a renewal. */
     @Volatile internal var routeTtlMs = RelayHeartbeat.DEFAULT_ROUTE_TTL_MS
         private set
-    internal fun clearConnectorStatus() { connectorStatus.value = McpConnectorStatus.unknown }
+    private val http = ArneHttp()
+    private val registrationLock = Any()
+    private var activeRegistration: ArneHttp.Cancellation? = null
+    private val registrationLimits = ArneHttp.Limits(2048, 2048, 160, 8000, 8000, 16000, 0)
+
+    internal fun clearConnectorStatus() {
+        val old = synchronized(registrationLock) {
+            val cancel = activeRegistration
+            activeRegistration = null
+            connectorStatus.value = McpConnectorStatus.unknown
+            cancel
+        }
+        old?.cancelAsync()
+    }
 
     /** A GitHub Pages website is NOT an MCP proxy. Only a deployed Worker works. */
     internal fun validPublicUrl(raw: String): Boolean = try {
@@ -123,14 +138,21 @@ object StableMcpRelay {
         return bytes
     }
 
-    internal fun writeRegistration(connection: HttpURLConnection, bytes: ByteArray) {
-        connection.requestMethod = "POST"
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        connection.setRequestProperty("Accept", "application/json, text/plain")
-        // Use the actual UTF-8 byte count; avoid chunked or ambiguous framing.
-        connection.setFixedLengthStreamingMode(bytes.size)
-        connection.outputStream.use { it.write(bytes) }
+    internal fun registrationRequest(publicUrl: String, token: String, bytes: ByteArray): ArneHttp.Request {
+        require(validPublicUrl(publicUrl) && token.length in 32..256 &&
+            token.none { it.isWhitespace() || it.code < 33 || it.code > 126 })
+        return ArneHttp.Request.post(publicUrl.trim().removeSuffix("/mcp") + "/register",
+            ArneHttp.Hosts.exact(URI(publicUrl.trim()).host), ArneHttp.Operation.RELAY_REGISTER,
+            mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json; charset=utf-8",
+                "Accept" to "application/json, text/plain"), bytes, registrationLimits)
+    }
+
+    internal fun decodeRegistration(bytes: ByteArray): JSONObject {
+        // Preserve the existing 512 UTF-16-unit cap, also reject malformed UTF-8.
+        val response = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+        require(response.length <= 512)
+        return JSONObject(response)
     }
 
     /**
@@ -149,54 +171,61 @@ object StableMcpRelay {
         val relayKey = McpDeviceIdentity.relayKey(context)
         identityFailure(identity.optString("device_id"), relayKey)?.let { return rejectLocal(it, current) }
         val bytes = registrationBytes(identity, quickUrl, relayKey)
-        val connection = (URL(publicUrl.removeSuffix("/mcp") + "/register")
-            .openConnection() as HttpURLConnection)
+        val request = runCatching { registrationRequest(publicUrl, savedKey(context), bytes) }
+            .getOrElse { return rejectLocal("Invalid registration request", current) }
+        val cancel = ArneHttp.Cancellation()
+        val previous = synchronized(registrationLock) {
+            val old = activeRegistration
+            activeRegistration = cancel
+            old
+        }
+        previous?.cancelAsync()
+        // Don't call current() while holding registrationLock: QuickMcpTunnel
+        // Stop holds its own lock when clearing connector status.
+        fun stillCurrent(): Boolean = current() &&
+            synchronized(registrationLock) { activeRegistration === cancel }
         return try {
-            connection.connectTimeout = 8000
-            connection.readTimeout = 8000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer " + savedKey(context))
+            if (!stillCurrent()) return false
+            val result = http.execute(request, cancel, ::stillCurrent, ArneHttpDiagnostics.sink())
+            if (!stillCurrent()) return false
+            val code = result.status
+            val reason = if (code == 400 || code == 409)
+                boundedResponse(result.body().inputStream()) else null
+            val registration = if (code == 200 && result.successful())
+                decodeRegistration(result.body()) else null
             if (!current()) return false
-            writeRegistration(connection, bytes)
-            val code = connection.responseCode
-            if (!current()) return false
-            if (code != 200) {
-                val reason = if (code == 400 || code == 409) runCatching {
-                    boundedResponse(connection.errorStream)
-                }.getOrNull() else null
-                if (!current()) return false
-                failureDetail = registrationFailure(code, reason)
-                MonitorState.error("Relay registration: " + failureDetail)
-                false
-            } else {
-                val registration = JSONObject(connection.inputStream.bufferedReader().use { reader ->
-                    val chars = CharArray(513)
-                    var used = 0
-                    while (used < chars.size) {
-                        val read = reader.read(chars, used, chars.size - used)
-                        if (read < 0) break
-                        used += read
+            synchronized(registrationLock) {
+                if (activeRegistration !== cancel) return false
+                if (code != 200 || !result.successful()) {
+                    failureDetail = if (code != 0 && code != 200) registrationFailure(code, reason)
+                        else "Registration transport: " + result.failure.name
+                    MonitorState.error("Relay registration: " + failureDetail)
+                    false
+                } else {
+                    val reply = checkNotNull(registration)
+                    val ok = reply.optBoolean("ok", false)
+                    if (ok) {
+                        connectorStatus.value = McpConnectorStatus.from(reply)
+                        routeTtlMs = RelayHeartbeat.routeTtlMs(reply.optLong("route_ttl_ms", 0L))
                     }
-                    require(used <= 512)
-                    String(chars, 0, used)
-                })
-                if (!current()) return false
-                val ok = registration.optBoolean("ok", false)
-                if (ok) {
-                    connectorStatus.value = McpConnectorStatus.from(registration)
-                    routeTtlMs = RelayHeartbeat.routeTtlMs(registration.optLong("route_ttl_ms", 0L))
+                    failureDetail = if (ok) "" else "Invalid registration response"
+                    ok
                 }
-                failureDetail = if (ok) "" else "Invalid registration response"
-                ok
             }
         } catch (error: Exception) {
-            if (current()) {
-                failureDetail = error.javaClass.simpleName
-                MonitorState.error("Relay registration: " + failureDetail)
+            if (current()) synchronized(registrationLock) {
+                if (activeRegistration === cancel) {
+                    failureDetail = error.javaClass.simpleName
+                    MonitorState.error("Relay registration: " + failureDetail)
+                }
             }
             false
+        } finally {
+            synchronized(registrationLock) {
+                if (activeRegistration === cancel) activeRegistration = null
+            }
+            cancel.cancelAsync()
         }
-        finally { connection.disconnect() }
     }
     private fun rejectLocal(reason: String, current: () -> Boolean): Boolean {
         if (current()) {

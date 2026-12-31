@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 import java.io.File
 import org.gradle.api.tasks.testing.Test
 
@@ -48,6 +50,7 @@ android {
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
     implementation("dev.n2k02:updater:0.1.54")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78")
     implementation("dev.n2k02:adb-core:0.1.12")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
@@ -69,7 +72,7 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.54", "adb-core" to "0.1.12")
+        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.54", "adb-core" to "0.1.12", "networkcore" to "0.1.0-exp-306c8ac99a78")
         check(found == approved) {
             "Shared N2K02 libraries must be pinned to approved versions: $approved (found $found)"
         }
@@ -135,3 +138,28 @@ if (providers.environmentVariable("N2K02_VERIFY_RUST_HOST").orNull == "1") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedLibraries, verifyComposeMaterial3RuntimeAbi)
 }
+
+// Set these only from the exact independently verified shared ARNE package.
+val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
+val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == networkCoreChecksum) { "ARNE AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.distinct()
+            check(versions == listOf(networkCoreVersion)) { "$name must resolve the verified ARNE version: $versions" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
