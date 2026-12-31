@@ -73,6 +73,14 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Prepare pinned Rust compiler and test host JNI parser
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal --target aarch64-linux-android --target x86_64-linux-android --target armv7-linux-androideabi --target i686-linux-android
+          bash .github/scripts/build-log-parser.sh host "$PWD/build/rust-log-host" "$PWD/build/rust-log-host-cargo"
+          python3 -m unittest discover -s .github/scripts -p test_verify_rust_apk.py
+          python3 -m unittest discover -s .github/scripts -p test_native_profile.py
+
       - name: Test MCP gateway
         run: |
           python -m pip install -r gateway/requirements.txt
@@ -162,11 +170,12 @@ jobs:
 
       - name: Install SDK 37.2 and build Android debug
         env:
+          N2K02_VERIFY_RUST_HOST: "1"
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN || github.token }}
         run: |
           set -euo pipefail
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2"
+          "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "ndk;28.2.13676358"
           chmod +x gradlew
           ./gradlew --no-daemon --refresh-dependencies :app:verifySharedLibraries :app:testDebugUnitTest :app:lintDebug :app:assembleDebug             -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX"
 
@@ -238,6 +247,37 @@ jobs:
             --out "${APK_NAME:-$APP-$VERSION}.apk" app/build/outputs/apk/release/app-release-unsigned.apk
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
           test -s "${APK_NAME:-$APP-$VERSION}.apk"
+      - name: Download and verify prior stable APK for same-emulator comparison
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          meta=$(gh release view --json tagName,isDraft,isPrerelease,assets)
+          tag=$(jq -er '.tagName' <<< "$meta")
+          [[ "$tag" =~ ^shizuku-v[0-9]+\.[0-9]$ ]]
+          jq -e '(.isDraft == false) and (.isPrerelease == false)' <<< "$meta" >/dev/null
+          asset="McpAdbAndroidLogger-SHIZUKU-${tag#shizuku-v}.apk"
+          jq -e --arg name "$asset" '[.assets[] | select(.name == $name)] | length == 1' <<< "$meta" >/dev/null
+          baseline="$RUNNER_TEMP/logger-stable-baseline.apk"
+          gh release download "$tag" --pattern "$asset" --output "$baseline"
+          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+          signer() { "$BT/apksigner" verify --print-certs "$1" | grep -E 'Signer.*certificate SHA-256 digest:' | sort; }
+          baseline_signer=$(signer "$baseline")
+          candidate_signer=$(signer "${APK_NAME:-$APP-$VERSION}.apk")
+          test -n "$baseline_signer" && test "$baseline_signer" = "$candidate_signer"
+          badging=$("$BT/aapt" dump badging "$baseline")
+          grep -F "package: name='dev.n2k02.mcplogger'" <<< "$badging"
+          echo "Stable baseline: $tag $(stat -c%s "$baseline") bytes"
+          echo "LOGGER_BASELINE_APK=$baseline" >> "$GITHUB_ENV"
+
+      - name: Verify signed APK Rust ABI, ELF alignment and payload size
+        run: |
+          mkdir -p ui-tour
+          args=()
+          if [ -n "${LOGGER_BASELINE_APK:-}" ]; then args=(--baseline "$LOGGER_BASELINE_APK"); fi
+          python3 .github/scripts/verify-rust-apk.py "${APK_NAME:-$APP-$VERSION}.apk" "${args[@]}" | tee ui-tour/rust-apk-size.json
+
       - name: Enable emulator virtualization
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -246,14 +286,16 @@ jobs:
 
       - name: Smoke-test signed minified APK on Android (cold-launch x3)
         uses: reactivecircus/android-emulator-runner@v2
-        timeout-minutes: 25
+        timeout-minutes: 30
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash .github/scripts/smoke-release-launch.sh
+          script: |
+            if [ -n "${LOGGER_BASELINE_APK:-}" ]; then python3 .github/scripts/native_profile.py "$LOGGER_BASELINE_APK" "${APK_NAME:-$APP-$VERSION}.apk"; fi
+            bash .github/scripts/smoke-release-launch.sh
 
       - name: Keep the page screenshots
         if: always()

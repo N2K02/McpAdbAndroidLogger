@@ -24,6 +24,16 @@ object LogFoxParser {
             tid = m.groupValues[4]
         )
     }
+    /** On-device bounded snapshots use Rust for canonical rows and preserve the
+     * same complete Kotlin parser as fallback. Tiny reads avoid native loading. */
+    internal fun parseSnapshot(input: String): ParsedLogSnapshot =
+        if (input.length >= NativeLogRows.MIN_NATIVE_UNITS) {
+            NativeLogRows.parseOrNull(input) ?: parseSnapshotKotlin(input)
+        } else parseSnapshotKotlin(input)
+
+    internal fun parseSnapshotKotlin(input: String): ParsedLogSnapshot =
+        ParsedLogSnapshot(input.lineSequence().mapNotNull(::parse).toList(), 0)
+
     fun isCrash(log: LogEvent): Boolean = log.tag.contains("crash", true) ||
         log.message.contains("FATAL EXCEPTION") ||
         log.message.contains("Fatal signal") ||

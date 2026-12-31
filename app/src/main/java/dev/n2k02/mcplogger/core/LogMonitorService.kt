@@ -58,6 +58,9 @@ class LogMonitorService : Service() {
         private val mcpBuffer = LogBuffer()
         private val resetGate = LogcatResetGate()
         private val readLock = Mutex()
+        // Guarded by readLock. Read-only diagnostic: one content-free signal when
+        // actual capture uses the native parser (also proves minified APK linkage).
+        private var nativeParserReported = false
         private const val IDLE_CACHE_MILLIS = 5 * 60_000L
         private val idleHandler = android.os.Handler(android.os.Looper.getMainLooper())
         private val idleCleanup = Runnable {
@@ -149,7 +152,12 @@ class LogMonitorService : Service() {
                     timeoutMs = commandTimeoutMs.coerceIn(1000, 12000)
                 ).getOrThrow()
                 val scannedAt = System.currentTimeMillis()
-                val rows = output.lineSequence().mapNotNull(LogFoxParser::parse).toList()
+                val snapshot = LogFoxParser.parseSnapshot(output)
+                val rows = snapshot.rows
+                if (snapshot.nativeRows > 0 && !nativeParserReported) {
+                    nativeParserReported = true
+                    android.util.Log.i("LoggerRust", "Native log snapshot parser active")
+                }
                 val parsed = if (DiagnosticLogcat.keepsEarlierDays(options))
                     LogDayPolicy.untilNow(rows, scannedAt)
                     else LogDayPolicy.recentToday(rows, scannedAt)

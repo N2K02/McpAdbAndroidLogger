@@ -1,3 +1,6 @@
+import java.io.File
+import org.gradle.api.tasks.testing.Test
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -6,7 +9,12 @@ val appVersion = (findProperty("appVersion") as String?) ?: "1.0"
 require(Regex("""\d+\.\d""").matches(appVersion))
 val versionNumber = (findProperty("appVersionCode") as String?)?.toIntOrNull()
     ?: appVersion.split(".").let { it[0].toInt() * 10 + it[1].toInt() }
+val rustJniDir = layout.buildDirectory.dir("generated/rustLogJniLibs")
 android {
+    ndkVersion = "28.2.13676358"
+    // AGP 9.5 sourceSets requires a concrete directory; merge tasks depend
+    // explicitly on the native generator below.
+    sourceSets.getByName("main").jniLibs.srcDir(rustJniDir.get().asFile)
     namespace = "dev.n2k02.mcplogger"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
@@ -93,6 +101,35 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
                 "$classpath resolved $material3; expected Material3 $expected for shared-theme ABI"
             }
         }
+    }
+}
+// Keep Cargo output isolated in this app's Gradle build directory. The native
+// component is required in CI packaging; unsupported runtime ABIs still use Kotlin.
+val rustSources = rootProject.fileTree("native/log-parser") { exclude("target/**") }
+val rustScript = rootProject.file(".github/scripts/build-log-parser.sh")
+val rustNdkDirectory = androidComponents.sdkComponents.ndkDirectory
+val buildRustLogParser = tasks.register<Exec>("buildRustLogParser") {
+    inputs.files(rustSources, rustScript)
+    inputs.property("rustToolchain", "1.101.0")
+    inputs.property("ndkVersion", "28.2.13676358")
+    outputs.dir(rustJniDir)
+    doFirst {
+        commandLine("bash", rustScript.absolutePath, "android",
+            rustJniDir.get().asFile.absolutePath,
+            layout.buildDirectory.dir("rustLogCargo").get().asFile.absolutePath,
+            rustNdkDirectory.get().asFile.absolutePath)
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name.endsWith("JniLibFolders") ||
+        it.name.endsWith("NativeLibs") }.configureEach { dependsOn(buildRustLogParser) }
+
+// Verified host JNI build in CI. Local JVM-only tests still exercise Kotlin
+// fallback and offset validation if the optional host JNI library is absent.
+if (providers.environmentVariable("N2K02_VERIFY_RUST_HOST").orNull == "1") {
+    tasks.withType<Test>().configureEach {
+        val hostNativePath = rootProject.layout.buildDirectory.dir("rust-log-host").get().asFile.absolutePath
+        systemProperty("java.library.path", hostNativePath + File.pathSeparator + System.getProperty("java.library.path"))
+        testLogging { showStandardStreams = true }
     }
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {

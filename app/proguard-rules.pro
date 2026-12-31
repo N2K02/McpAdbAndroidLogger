@@ -27,3 +27,6 @@
 
 # Shizuku starts this user service by its class name in the shell process.
 -keep class dev.n2k02.mcplogger.shizuku.ShizukuShellService { public <init>(); *; }
+
+# JNI bridge calls the exact class/method name in the minified APK.
+-keep class dev.n2k02.mcplogger.core.NativeLogRows { native <methods>; }

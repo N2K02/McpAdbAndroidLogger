@@ -6,6 +6,7 @@ import re
 import time
 
 import ui_tour as ui
+import native_profile as profile
 
 SOURCE = Path("app/src/main/java/dev/n2k02/mcplogger/core/DiagnosticLogcat.kt")
 
@@ -109,14 +110,31 @@ tap("Connection")
 tap("Confirm connection method")
 until("the shell is verified", "UID 2000", 60)
 ui.adb("shell", "for i in $(seq 1 60); do "
-       "log -p e -t LiveTest request $i failed: java.net.SocketTimeoutException; done")
+       "log -p e -t LiveTest request $i failed: java.net.SocketTimeoutException "
+       + "synthetic-padding-" * 8 + "; done")
 # One process writes all three rows, as in a real crash.
 ui.adb("shell", "printf 'FATAL EXCEPTION: main\\nProcess: com.example.live, PID: 1\\n"
        "java.lang.IllegalStateException: test\\n' | log -p e -t AndroidRuntime")
 tap("Logs")
+before = profile.sample(PKG)
+started = time.monotonic()
 tap("Search")
 until("the search works and the smart summary names what matters",
       "com.example.live crashed with IllegalStateException", 40)
+after = profile.sample(PKG)
+# Must prove the real signed minified release used the native path, not merely
+# that the Kotlin fallback still works. The production marker contains no rows.
+marker = ui.adb("logcat", "-d", "-s", "LoggerRust:I", "*:S")
+if "Native log snapshot parser active" not in marker:
+    fail("native Rust parser did not process a real snapshot")
+print("OK: actual signed release search used native Rust parser", flush=True)
+profile.write("rust-live-search.json", {
+    "scope": "synthetic emulator UI search including shell, rendering and UI automation; not parser-only cost",
+    "elapsed_ms": round((time.monotonic() - started) * 1000),
+    "cpu_ticks_delta": profile.delta(before, after),
+    "pss_before_kb": before["pss_kb"], "pss_after_kb": after["pss_kb"],
+    "native_search": True,
+})
 print("  shows:", " | ".join(labels()))
 tap("Expand smart summary")
 until("a repeated error is explained", "LiveTest keeps reporting", 10)
