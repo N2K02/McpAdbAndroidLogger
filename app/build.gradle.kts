@@ -38,9 +38,9 @@ android {
     }
 }
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-    implementation("dev.n2k02:updater:0.1.49")
-    implementation("dev.n2k02:adb-core:0.1.10")
+    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:adb-core:0.1.11")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
@@ -61,8 +61,20 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        check(found["theme"] == "0.1.20" && found["updater"] == "0.1.49") {
-            "Shared N2K02 theme and updater must be pinned to approved versions"
+        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.52", "adb-core" to "0.1.11")
+        check(found == approved) {
+            "Shared N2K02 libraries must be pinned to approved versions: $approved (found $found)"
+        }
+        for (classpath in listOf("debugCompileClasspath", "debugRuntimeClasspath",
+                "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val selected = configurations.getByName(classpath).incoming.resolutionResult
+                .allComponents.mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name in approved.keys }
+                .associate { it.name to it.version }
+            check(selected == approved) {
+                "$classpath resolved $selected; expected approved shared libraries $approved"
+            }
+            logger.lifecycle("$classpath verified shared libraries: $selected")
         }
     }
 }

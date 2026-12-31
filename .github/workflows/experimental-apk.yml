@@ -58,7 +58,7 @@ jobs:
             [ "$wait" != 0 ] || { echo "::error::Gradle plugins could not be downloaded"; exit 1; }
             sleep "$wait"
           done
-          ./gradlew --no-daemon :app:verifySharedLibraries :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          ./gradlew --no-daemon --refresh-dependencies :app:verifySharedLibraries :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
           test -s app/build/outputs/apk/debug/app-debug.apk
       - name: Upload verified experimental debug APK
         uses: actions/upload-artifact@v7
