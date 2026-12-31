@@ -5,8 +5,29 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+VERIFIED_EXP = "0.1.0-exp-15094e780544"
+VERIFIED_SHA = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+CORE_PIN = "0.1.0-exp-306c8ac99a78"
+CORE_SHA = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+
+def allowed_updater(version, minimum):
+    return version == VERIFIED_EXP or (
+        re.fullmatch(r"\d+(?:\.\d+){2,}", version) is not None and
+        tuple(map(int, version.split("."))) >= minimum
+    )
+
+def declared_updater_pins(build):
+    return re.findall(r'implementation\("dev\.n2k02:updater:([^"]+)"\)', build)
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_only_verified_experiment_can_bypass_numeric_floor(self):
+        self.assertTrue(allowed_updater(VERIFIED_EXP, (0, 1, 54)))
+        self.assertTrue(allowed_updater("0.1.54", (0, 1, 54)))
+        self.assertTrue(allowed_updater("0.2.0", (0, 1, 54)))
+        for bad in ("0.1.53", "0.1.0", "0.1.0-exp-15094e780545",
+                    "0.1.0-exp-15094e780544-SNAPSHOT", "0.1.+", "latest.release", ""):
+            self.assertFalse(allowed_updater(bad, (0, 1, 54)), bad)
+
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):
             source = p.read_text()
@@ -16,9 +37,16 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
-        self.assertTrue(versions)
-        self.assertTrue(all(tuple(map(int, v.split('.'))) >= (0, 1, 34) for v in versions))
+        versions = declared_updater_pins(build)
+        self.assertEqual(len(versions), 1)
+        self.assertTrue(all(allowed_updater(v, (0, 1, 34)) for v in versions))
+        if VERIFIED_EXP in versions:
+            self.assertIn(VERIFIED_SHA, build)
+            self.assertIn(CORE_PIN, build)
+            self.assertIn(CORE_SHA, build)
+            self.assertIn('dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)', build)
+            self.assertIn('requested.version == networkCoreVersion', build)
+            self.assertIn('if (name.endsWith("RuntimeClasspath"))', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
