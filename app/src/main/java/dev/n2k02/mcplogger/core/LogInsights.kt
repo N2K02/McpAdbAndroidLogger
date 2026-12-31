@@ -20,6 +20,8 @@ internal object LogInsights {
     private const val MAX_FINDINGS = 4
     private const val REPEATED_ERRORS = 5
     private const val REPEATED_WARNINGS = 40
+    private val CRITICAL_ERRORS = setOf("OutOfMemoryError","SecurityException","NoClassDefFoundError",
+        "NoSuchMethodError","ForegroundServiceDidNotStartInTimeException")
     private val exception = Regex("""\b((?:[a-z_][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error|Throwable))\b""")
     private val processLine = Regex("""Process:\s*([A-Za-z][\w.:]*)""")
     private val anr = Regex("""ANR in ([A-Za-z][\w.:]*)""")
@@ -69,13 +71,26 @@ internal object LogInsights {
             .groupBy { it.level to shape(it) }
             .mapNotNull { (key, rows) ->
                 val error = key.first == "E"
-                if (rows.size < if (error) REPEATED_ERRORS else REPEATED_WARNINGS) return@mapNotNull null
-                shapes += key.second
-                if (key.second in knownNoise) return@mapNotNull null
-                val last = rows.maxBy { it.epochMillis }
+                // Never learn or silence an actionable error simply because an
+                // otherwise similar recurring shape is familiar.
+                val actionable = rows.firstOrNull { row ->
+                    val name = exception.find(row.message)?.groupValues?.get(1)?.substringAfterLast('.')
+                    advice(name.orEmpty(),row.message) != null
+                }
+                val critical = actionable?.let { row ->
+                    val name=exception.find(row.message)?.groupValues?.get(1)?.substringAfterLast('.')
+                    error && (name in CRITICAL_ERRORS ||
+                        row.message.contains("Permission Denial"))
+                } == true
+                if (!critical && rows.size < if (error) REPEATED_ERRORS else REPEATED_WARNINGS) return@mapNotNull null
+                if (actionable == null) {
+                    shapes += key.second
+                    if (key.second in knownNoise) return@mapNotNull null
+                }
+                val last = actionable ?: rows.maxBy { it.epochMillis }
                 val name = exception.find(last.message)?.groupValues?.get(1)?.substringAfterLast('.')
-                (ln(1.0 + rows.size) * (if (error) 3.0 else 1.0)) to Finding(Kind.REPEATED,
-                    SensitiveLogRedactor.redact(last.tag).take(40) + " keeps reporting " +
+                (ln(1.0 + rows.size) * (if (error) 3.0 else 1.0) + if (actionable != null) 100.0 else 0.0) to Finding(Kind.REPEATED,
+                    SensitiveLogRedactor.redact(last.tag).take(40) + (if(rows.size==1) " reports " else " keeps reporting ") +
                         (name ?: if (error) "the same error" else "the same warning"),
                     advice(name.orEmpty(), last.message), rows.size, last.epochMillis, last.uid, last.tag)
             }.sortedByDescending { it.first }.map { it.second }.distinctBy { it.title }
@@ -84,7 +99,7 @@ internal object LogInsights {
 
     /** The same message with its changing parts removed, as a number: no log text is kept. */
     internal fun shape(event: LogEvent): Int =
-        (event.tag + "|" + changing.replace(event.message.take(200), "#")).lowercase(Locale.ROOT).hashCode()
+        (event.level + "|" + event.tag + "|" + changing.replace(event.message.take(200), "#")).lowercase(Locale.ROOT).hashCode()
 
     private fun advice(name: String, text: String): String? = when {
         name == "OutOfMemoryError" -> "The app ran out of memory, often from large images or lists kept too long."
@@ -109,10 +124,33 @@ internal object LogInsights {
  * is no longer worth a line. Only numbers and days are kept, never the messages.
  */
 internal data class NoiseMemory(val days: Map<Int, Pair<Int, Int>> = emptyMap()) {
+    private fun recent(last: Int, today: Int): Boolean = today.toLong() - last in 0..MAX_AGE_DAYS
+
     fun learn(shapes: Set<Int>, today: Int): NoiseMemory {
-        val next = LinkedHashMap(days)
+        if (days.size <= MAX_SHAPES && shapes.size <= 512 && (days.size >= 64 || shapes.size >= 64)) {
+            val rows=IntArray(days.size*3)
+            var offset=0
+            for ((shape,seen) in days) { rows[offset++]=shape; rows[offset++]=seen.first; rows[offset++]=seen.second }
+            val native=NativeLogRows.learnNoise(rows,shapes.toIntArray(),today)
+            if(native!=null && native.size<=MAX_SHAPES*3 && native.size%3==0) {
+                val parsed=LinkedHashMap<Int,Pair<Int,Int>>()
+                for(i in native.indices step 3) {
+                    if(native[i+1] !in 1..NOISE_DAYS || native[i+2]<0 ||
+                        !recent(native[i+2],today) || parsed.containsKey(native[i])) return learnManaged(shapes,today)
+                    parsed[native[i]]=native[i+1] to native[i+2]
+                }
+                NativeLogRows.noiseConfirmed.set(true)
+                return NoiseMemory(parsed)
+            }
+        }
+        return learnManaged(shapes,today)
+    }
+
+    internal fun learnManaged(shapes: Set<Int>, today: Int): NoiseMemory {
+        if (today < 0) return NoiseMemory()
+        val next = LinkedHashMap(days.filterValues { recent(it.second,today) })
         for (shape in shapes) {
-            val (count, last) = days[shape] ?: (0 to -1)
+            val (count, last) = next[shape] ?: (0 to -1)
             next.remove(shape)
             next[shape] = if (last == today) count to last else (count + 1).coerceAtMost(NOISE_DAYS) to today
         }
@@ -120,17 +158,33 @@ internal data class NoiseMemory(val days: Map<Int, Pair<Int, Int>> = emptyMap())
         return NoiseMemory(next)
     }
 
-    /** Known before today: something new stays visible all day even when it keeps coming. */
-    fun noise(): Set<Int> = days.filterValues { it.first >= NOISE_DAYS }.keys
+    /** Known before today and still recent. A backward wall date cannot hide rows. */
+    fun noise(today: Int): Set<Int> = if(today<0) emptySet() else
+        days.filterValues { it.first >= NOISE_DAYS && recent(it.second,today) }.keys
 
-    fun encode(): String = days.entries.joinToString(";") { (shape, seen) -> "$shape,${seen.first},${seen.second}" }
+    fun encode(): String = "v2;" + days.entries.joinToString(";") { (shape, seen) -> "$shape,${seen.first},${seen.second}" }
 
     companion object {
         const val NOISE_DAYS = 3
         const val MAX_SHAPES = 300
-        fun decode(text: String?): NoiseMemory = NoiseMemory(text.orEmpty().split(';').mapNotNull { row ->
-            val parts = row.split(',').mapNotNull { it.toIntOrNull() }
-            if (parts.size == 3 && parts[1] in 1..NOISE_DAYS) parts[0] to (parts[1] to parts[2]) else null
-        }.toMap(LinkedHashMap()))
+        private const val MAX_AGE_DAYS = 21L
+        // V1 hashes did not include severity. Drop that ambiguous cache rather
+        // than reusing a warning hash to silence an error; there is no raw log data.
+        fun decode(text: String?): NoiseMemory {
+            if (text == null || !text.startsWith("v2;") || text.length > 32_000) return NoiseMemory()
+            val parsed = LinkedHashMap<Int, Pair<Int,Int>>()
+            for (row in text.substring(3).split(';')) {
+                val p = row.split(',').map { it.toIntOrNull() }
+                if (p.size != 3 || p.any { it == null }) continue
+                val shape = p[0]!!
+                val count = p[1]!!
+                val day = p[2]!!
+                if (count !in 1..NOISE_DAYS || day < 0) continue
+                parsed.remove(shape)
+                parsed[shape] = count to day
+                if(parsed.size > MAX_SHAPES) parsed.remove(parsed.keys.first())
+            }
+            return NoiseMemory(parsed)
+        }
     }
 }

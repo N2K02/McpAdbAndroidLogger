@@ -4,6 +4,7 @@ smart summary in the signed release app."""
 from pathlib import Path
 import re
 import time
+from collections import Counter
 
 import ui_tour as ui
 import native_profile as profile
@@ -133,6 +134,18 @@ tap("Settings")
 tap("Connection")
 tap("Confirm connection method")
 until("the shell is verified", "UID 2000", 60)
+# A single manual search containing at least 64 synthetic repeated shapes
+# exercises the real bounded Rust cache batch, not just the parser.
+for _ in range(3):
+    ui.adb("shell", "for a in a b c d e f g h; do for b in a b c d e f g h i j; do "
+           "for i in $(seq 1 8); do log -p e -t LiveHabit$a$b synthetic retry; done; done; done")
+    time.sleep(2)
+    latest = ui.adb("shell", "logcat -b main -v brief -d -t 1600")
+    tags = Counter(re.findall(r"\bLiveHabit[a-z]{2}\b", latest))
+    if sum(v >= 5 for v in tags.values()) >= 64:
+        break
+else:
+    raise SystemExit("::error::Insufficient retained synthetic repeated shapes to prove native batch")
 ui.adb("shell", "for i in $(seq 1 60); do "
        "log -p e -t LiveTest request $i failed: java.net.SocketTimeoutException "
        + "synthetic-padding-" * 8 + "; done")
@@ -151,6 +164,8 @@ after = profile.sample(PKG)
 marker = ui.adb("logcat", "-d", "-s", "LoggerRust:I", "*:S")
 if "Native log snapshot parser active" not in marker:
     fail("native Rust parser did not process a real snapshot")
+if "Native noise cache batch active" not in marker:
+    fail("native Rust noise cache did not process a substantial manual summary")
 print("OK: actual signed release search used native Rust parser", flush=True)
 profile.write("rust-live-search.json", {
     "scope": "synthetic emulator UI search including shell, rendering and UI automation; not parser-only cost",

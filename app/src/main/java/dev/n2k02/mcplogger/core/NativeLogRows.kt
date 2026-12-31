@@ -27,6 +27,15 @@ internal object NativeLogRows {
     }
 
     @JvmStatic private external fun scan(input: String): IntArray?
+    @JvmStatic private external fun learnNoiseNative(rows:IntArray,shapes:IntArray,today:Int):IntArray?
+
+    internal val noiseConfirmed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** One batched update for a nontrivial local summary cache, never per row. */
+    internal fun learnNoise(rows:IntArray,shapes:IntArray,today:Int):IntArray? {
+        if(rows.size>900||rows.size%3!=0||shapes.size>512||today<0||!available)return null
+        return try { learnNoiseNative(rows,shapes,today) } catch (_:LinkageError){ null }
+    }
 
     fun parseOrNull(input: String): ParsedLogSnapshot? {
         if (input.length > MAX_UNITS || !available) return null

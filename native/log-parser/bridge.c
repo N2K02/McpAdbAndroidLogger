@@ -44,3 +44,19 @@ JNIEXPORT jintArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_scan(JNI
     free(offsets);
     return result;
 }
+
+extern int32_t n2k02_learn_noise(const int32_t*,size_t,const int32_t*,size_t,int32_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_learnNoiseNative(JNIEnv *env,jclass clazz,jintArray rows,jintArray shapes,jint today) {
+    (void)clazz;
+    if(!rows||!shapes||today<0)return NULL;
+    jsize n=(*env)->GetArrayLength(env,rows),m=(*env)->GetArrayLength(env,shapes);
+    if(n<0||m<0||n>900||n%3!=0||m>512)return NULL;
+    jint old[900], seen[512], out[900];
+    (*env)->GetIntArrayRegion(env,rows,0,n,old);(*env)->GetIntArrayRegion(env,shapes,0,m,seen);
+    if((*env)->ExceptionCheck(env))return NULL;
+    jint count=n2k02_learn_noise(old,(size_t)n,seen,(size_t)m,today,out,900);
+    if(count<0||count>900||count%3!=0)return NULL;
+    jintArray result=(*env)->NewIntArray(env,count);
+    if(result)(*env)->SetIntArrayRegion(env,result,0,count,out);
+    return result;
+}

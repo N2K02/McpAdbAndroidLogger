@@ -16,19 +16,23 @@ import androidx.compose.ui.unit.dp
 import dev.n2k02.mcplogger.core.LogEvent
 import dev.n2k02.mcplogger.core.LogInsights
 import dev.n2k02.mcplogger.core.NoiseMemory
-import java.util.Calendar
+import dev.n2k02.mcplogger.core.NativeLogRows
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val PREFS = "log_insights"
 private const val KEY = "noise"
+private val noiseReported = java.util.concurrent.atomic.AtomicBoolean(false)
 
 private fun analyzeAndLearn(context: Context, logs: List<LogEvent>): LogInsights.Report {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val memory = NoiseMemory.decode(prefs.getString(KEY, null))
-    val report = LogInsights.analyze(logs, memory.noise())
-    val now = Calendar.getInstance()
-    val learned = memory.learn(report.shapes, now.get(Calendar.YEAR) * 1000 + now.get(Calendar.DAY_OF_YEAR))
+    val today = LocalDate.now().toEpochDay().toInt()
+    val report = LogInsights.analyze(logs, memory.noise(today))
+    val learned = memory.learn(report.shapes, today)
+    if (NativeLogRows.noiseConfirmed.get() && noiseReported.compareAndSet(false,true))
+        android.util.Log.i("LoggerRust", "Native noise cache batch active")
     if (learned != memory) prefs.edit().putString(KEY, learned.encode()).apply()
     return report
 }

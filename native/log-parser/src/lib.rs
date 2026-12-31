@@ -224,3 +224,90 @@ mod tests {
         }
     }
 }
+
+// Local preference cache only: flattened opaque i32 shape hashes, counts and
+// civil dates. Stable bounded LRU order; no log strings/identifiers accepted.
+const NOISE_MAX:usize=300;
+const SHAPE_MAX:usize=512;
+#[derive(Clone,Copy)]
+struct NoiseSlot { shape:i32,count:i32,day:i32,used:bool,updated:bool }
+const EMPTY_NOISE_SLOT:NoiseSlot=NoiseSlot{shape:0,count:0,day:0,used:false,updated:false};
+const NOISE_TABLE:usize=1024;
+// Fixed-size open addressing. At most 300+512 distinct keys occupy 1024 slots.
+// The probe cap also bounds adversarial collisions and cannot loop forever.
+fn slot(table:&[NoiseSlot;NOISE_TABLE],shape:i32)->Option<usize>{
+    let mut h=shape as u32;
+    h^=h>>16;h=h.wrapping_mul(0x7feb352d);h^=h>>15;
+    let first=(h as usize)&(NOISE_TABLE-1);
+    for i in 0..NOISE_TABLE {
+        let pos=(first+i)&(NOISE_TABLE-1);
+        if !table[pos].used||table[pos].shape==shape{return Some(pos)}
+    }
+    None
+}
+fn learn_noise(rows:&[i32], shapes:&[i32], today:i32, out:&mut[i32])->Option<usize>{
+    if today<0||rows.len()%3!=0||rows.len()>NOISE_MAX*3||shapes.len()>SHAPE_MAX||out.len()!=NOISE_MAX*3{return None}
+    let mut table=[EMPTY_NOISE_SLOT;NOISE_TABLE];
+    let mut kept=0usize;
+    for row in rows.chunks_exact(3){
+        if !(1..=3).contains(&row[1])||row[2]<0{return None}
+        let age=today as i64-row[2] as i64;
+        if !(0..=21).contains(&age){continue}
+        let pos=slot(&table,row[0])?;
+        if table[pos].used{return None}
+        table[pos]=NoiseSlot{shape:row[0],count:row[1],day:row[2],used:true,updated:false};
+        kept+=1;
+    }
+    for &shape in shapes{
+        let pos=slot(&table,shape)?;
+        if table[pos].updated{return None}
+        if table[pos].used{kept-=1;}else{table[pos]=NoiseSlot{shape,count:0,day:-1,used:true,updated:false};}
+        table[pos].updated=true;
+    }
+    let mut skip=(kept+shapes.len()).saturating_sub(NOISE_MAX);
+    let mut n=0usize;
+    for row in rows.chunks_exact(3){
+        if !(0..=21).contains(&(today as i64-row[2] as i64)){continue}
+        let pos=slot(&table,row[0])?;
+        if !table[pos].used||table[pos].updated{continue}
+        if skip>0{skip-=1;continue}
+        if n+3>out.len(){return None}
+        out[n..n+3].copy_from_slice(row);n+=3;
+    }
+    for &shape in shapes{
+        if skip>0{skip-=1;continue}
+        let entry=table[slot(&table,shape)?];
+        let count=if entry.day==today{entry.count}else{(entry.count+1).min(3)};
+        if n+3>out.len(){return None}
+        out[n..n+3].copy_from_slice(&[shape,count,today]);n+=3;
+    }
+    Some(n)
+}
+#[no_mangle]pub unsafe extern "C" fn n2k02_learn_noise(rows:*const i32,n:usize,shapes:*const i32,m:usize,today:i32,out:*mut i32,k:usize)->i32{
+    if rows.is_null()||shapes.is_null()||out.is_null()||n>900||m>512||k!=900{return -1}
+    learn_noise(unsafe{slice::from_raw_parts(rows,n)},unsafe{slice::from_raw_parts(shapes,m)},today,
+        unsafe{slice::from_raw_parts_mut(out,k)}).map_or(-1,|len|len as i32)
+}
+#[cfg(test)]mod noise_tests{
+    use super::*;
+    #[test]fn recency_cap_and_order(){
+        let mut out=[0;900];
+        assert_eq!(learn_noise(&[1,3,2,2,2,30,3,3,32],&[2,4],31,&mut out),Some(6));
+        assert_eq!(&out[..6],&[2,3,31,4,1,31]);
+        let shapes:Vec<i32>=(0..512).collect();
+        assert_eq!(learn_noise(&[],&shapes,31,&mut out),Some(900));
+        assert_eq!(out[0],212);assert_eq!(out[897],511);
+    }
+    #[test]fn temporarily_evicted_key_keeps_its_prior_count(){
+        let mut input=[0;900];for i in 0..300{input[3*i]=i as i32;input[3*i+1]=2;input[3*i+2]=10;}
+        let mut out=[0;900];assert_eq!(learn_noise(&input,&[301,0],11,&mut out),Some(900));
+        assert_eq!(&out[897..],&[0,3,11]);
+    }
+    #[test]fn same_day_and_invalid_bounds(){
+        let mut out=[0;900];
+        assert_eq!(learn_noise(&[1,2,9],&[1],9,&mut out),Some(3));assert_eq!(&out[..3],&[1,2,9]);
+        assert_eq!(learn_noise(&[1,9,9],&[],9,&mut out),None);
+        assert_eq!(learn_noise(&[1,2,0,1,2,31],&[],31,&mut out),Some(3));
+        assert_eq!(learn_noise(&[1,2,31,1,2,31],&[],31,&mut out),None);
+    }
+}
