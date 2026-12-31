@@ -48,7 +48,7 @@ android {
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
     implementation("dev.n2k02:updater:0.1.52")
-    implementation("dev.n2k02:adb-core:0.1.11")
+    implementation("dev.n2k02:adb-core:0.1.12")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
@@ -69,7 +69,7 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.52", "adb-core" to "0.1.11")
+        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.52", "adb-core" to "0.1.12")
         check(found == approved) {
             "Shared N2K02 libraries must be pinned to approved versions: $approved (found $found)"
         }
