@@ -21,6 +21,21 @@ class IncidentArchiveTest {
         a.delivered(read.delivery!!)
         return a.acknowledge(id,read.body.getString("review_receipt"),principal)
     }
+    @Test fun richerEvidenceRepairsOldUnreviewedRecordWithoutDuplicateOrStaleReceipt(){
+        val a=store();val r=report("repair",clock.wall-1000).put("package_name",JSONObject.NULL)
+        a.append(listOf(r))
+        val id=r.getString("id");val read=a.read(id,principal);a.delivered(read.delivery!!)
+        val upgraded=JSONObject(r.toString()).put("package_name","com.example.preinstalled")
+            .put("app_attribution","process_line_matches_uid").put("app_frames",org.json.JSONArray(listOf("ab.cd:42")))
+            .put("cause_classes",org.json.JSONArray(listOf("java.lang.IllegalStateException")))
+        assertEquals(0,a.append(listOf(upgraded),clock.wall))
+        assertEquals(1,count(a))
+        assertEquals("com.example.preinstalled",a.localDetail(id)!!.getString("package_name"))
+        assertEquals("review_receipt_required",a.acknowledge(id,read.body.getString("review_receipt"),principal).getString("status"))
+        assertEquals("pending_deletion",ack(a,upgraded).getString("status"))
+        a.append(listOf(JSONObject(upgraded.toString()).put("app_frames",org.json.JSONArray(listOf("ab.cd:42","ab.ef:43")))))
+        assertEquals(1,a.localDetail(id)!!.getJSONObject("evidence").getJSONArray("app_frames").length())
+    }
     @Test fun wholeReadReceiptMustBeDeliveredAndScoped() {
         val a=store();val r=report("a");val id=r.getString("id")
         a.append(listOf(r));val read=a.read(id,principal);val token=read.body.getString("review_receipt")

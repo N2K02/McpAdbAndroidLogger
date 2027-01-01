@@ -161,7 +161,7 @@ class LogMonitorService : Service() {
                 val snapshot = LogFoxParser.parseSnapshot(output)
                 val rows = snapshot.rows
                 incidentContext?.let { context ->
-                    runCatching { IncidentArchiveDevice.capture(context,rows,MonitorState.packageUids.value,
+                    runCatching { IncidentArchiveDevice.capture(context,rows,MonitorState.diagnosticPackageUids.value.ifEmpty { MonitorState.packageUids.value },
                         scannedAt,"existing_logcat_read") }.onFailure {
                         android.util.Log.w("LoggerIncident","Structured incident capture unavailable")
                     }
@@ -243,9 +243,12 @@ class LogMonitorService : Service() {
                         MonitorState.packageUids.value.isNotEmpty(), force)) {
                     return@withLock MonitorState.packages.value
                 }
-                val output = AdbTransport.exec("pm list packages -3 -U",
+                val output = AdbTransport.exec("pm list packages -3 -U; echo __MCP_ALL_PACKAGES__; pm list packages -U",
                     timeoutMs = 12000).getOrThrow()
-                val known = PackageListParser.parse(output)
+                val sections = output.split("__MCP_ALL_PACKAGES__", limit = 2)
+                val known = PackageListParser.parse(sections[0])
+                val all = sections.getOrNull(1)?.let(PackageListParser::parse).orEmpty()
+                MonitorState.diagnosticPackageUids.value = all.ifEmpty { known }
                 MonitorState.packageUids.value = known
                 MonitorState.packages.value = known.keys.sorted().take(500)
                 lastPackagesRefreshedAtMs = SystemClock.elapsedRealtime()
@@ -585,7 +588,7 @@ class LogMonitorService : Service() {
             if (localIncidentEnabled() && localShellReady() &&
                 generation == resetGate.deviceGeneration() && !MonitorState.clearingDeviceLogcat.value) {
                 runCatching {
-                    IncidentArchiveDevice.capture(applicationContext,rows,MonitorState.packageUids.value,
+                    IncidentArchiveDevice.capture(applicationContext,rows,MonitorState.diagnosticPackageUids.value.ifEmpty { MonitorState.packageUids.value },
                         System.currentTimeMillis(),"opt_in_local_crash_scan")
                 }
             }

@@ -65,6 +65,18 @@ class OnDemandSystemDiagnosticsTest {
                 .getString("status"))
     }
 
+    @Test fun thermalFlagsColdProcessorReadingsOnlyWhenDeviceIsWarm(){
+        val hot=OnDemandSystemDiagnostics.parseThermal("""
+            Thermal Status: 1
+            Temperature{mName=cpu0, mValue=10.0, mType=0}
+            Temperature{mName=battery0, mValue=39.0, mType=2}
+            Temperature{mName=cpu1, mValue=55.0, mType=0}
+        """.trimIndent())
+        assertEquals(1,hot.getInt("suspect_temperature_count"))
+        assertEquals(2,hot.getJSONArray("temperatures").length())
+        val cold=OnDemandSystemDiagnostics.parseThermal("Temperature{mName=cpu0, mValue=10.0, mType=0}")
+        assertEquals(1,cold.getJSONArray("temperatures").length())
+    }
     @Test fun thermalIgnoresZeroAndInvalidPlaceholderMeasurements() {
         val result = OnDemandSystemDiagnostics.parseThermal("""
             Thermal Status: 1

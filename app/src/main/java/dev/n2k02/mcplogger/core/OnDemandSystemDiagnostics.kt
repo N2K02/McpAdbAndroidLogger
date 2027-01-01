@@ -259,7 +259,7 @@ internal object OnDemandSystemDiagnostics {
     internal fun parseThermal(output: String): JSONObject {
         val status = thermalStatus.find(output)?.groupValues?.get(1)?.toIntOrNull()
             ?.takeIf { it in 0..6 }
-        val rows = JSONArray()
+        val readings = mutableListOf<Pair<String,Double>>()
         for (line in output.lineSequence().take(1600)) {
             val trimmed = line.trim()
             if (!temp.containsMatchIn(trimmed)) continue
@@ -272,8 +272,16 @@ internal object OnDemandSystemDiagnostics {
             }
             val value = number.find(trimmed)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?.takeIf { it.isFinite() && it in 0.1..180.0 } ?: continue
-            if (rows.length() < 16) rows.put(JSONObject()
-                .put("type", type).put("temperature_c", value))
+            readings.add(type to value)
+        }
+        // A cold device may legitimately report low values. Only flag CPU/GPU readings
+        // inconsistent with a simultaneously warm battery or skin; do not invent replacements.
+        val warm=readings.any{(type,value)->type in setOf("skin","battery")&&value>=30.0}
+        val rows=JSONArray()
+        var suspect=0
+        for((type,value) in readings){
+            if(warm&&type in setOf("cpu","gpu")&&value<15.0){suspect++;continue}
+            if(rows.length()<16)rows.put(JSONObject().put("type",type).put("temperature_c",value))
         }
         return JSONObject().put("status", if (!outputUnavailable(output) &&
             (status != null || rows.length() > 0))
@@ -281,9 +289,10 @@ internal object OnDemandSystemDiagnostics {
             .put("thermal_status_code", status ?: JSONObject.NULL)
             .put("temperatures", rows)
             .put("zero_or_invalid_temperatures_excluded", true)
+            .put("suspect_temperature_count", suspect)
             .put("source", "dumpsys thermalservice")
             .put("notes", "Thermal status follows Android 0..6 scale when exposed; " +
-                "temperature sensors and throttling levels are OEM dependent. Zero and implausible readings are excluded. " +
+                "temperature sensors and throttling levels are OEM dependent. Zero, invalid and inconsistent cold CPU/GPU readings are excluded. " +
                 "No hardware identifiers or raw dump are returned.")
     }
 }

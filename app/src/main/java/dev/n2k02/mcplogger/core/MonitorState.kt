@@ -81,6 +81,8 @@ object MonitorState {
     val errors = MutableStateFlow<List<String>>(emptyList())
     val packages = MutableStateFlow<List<String>>(emptyList())
     val packageUids = MutableStateFlow<Map<String, String>>(emptyMap())
+    // Full shell-verified inventory for incident attribution only; never used by the third-party picker.
+    val diagnosticPackageUids = MutableStateFlow<Map<String, String>>(emptyMap())
     fun error(message: String) {
         errors.value = (errors.value + message.take(300)).takeLast(100)
     }

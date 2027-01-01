@@ -341,7 +341,7 @@ internal object LocalMcpProtocol {
                 val options = DiagnosticLogcat.parseFor(name, JSONObject())
                 val events = captureReader?.invoke(options) ?: logsReader?.invoke()
                     ?: throw IllegalStateException("Crash capture unavailable")
-                CrashTriageDiagnostics.summarize(events, pkg, MonitorState.packageUids.value,
+                CrashTriageDiagnostics.summarize(events, pkg, MonitorState.diagnosticPackageUids.value.ifEmpty { MonitorState.packageUids.value },
                     args.optInt("limit", 20).coerceIn(1, 50))
             }
             "get_app_ops" -> {

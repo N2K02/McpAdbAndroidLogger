@@ -162,12 +162,24 @@ internal object DeviceDiagnostics {
         val total = mem["MemTotal"]
         val swapTotal = mem["SwapTotal"]
         val swapFree = mem["SwapFree"]
+        val availablePercent=if(total!=null&&total>0&&available!=null&&available in 0..total)
+            rounded(available*100.0/total) else null
+        val swapPercent=if(swapTotal!=null&&swapTotal>0&&swapFree!=null&&swapFree in 0..swapTotal)
+            rounded((swapTotal-swapFree)*100.0/swapTotal) else null
+        val advisory=when {
+            availablePercent==null -> "unknown"
+            availablePercent<10.0&&swapPercent!=null&&swapPercent>=80.0 -> "low_ram_and_high_swap"
+            availablePercent<10.0 -> "low_available_ram"
+            swapPercent!=null&&swapPercent>=80.0 -> "high_swap_usage"
+            else -> "no_threshold_warning"
+        }
         return JSONObject()
             .put("status", if (total == null) "unavailable" else "ok")
             .put("total_ram_kib", total ?: JSONObject.NULL)
             .put("available_ram_kib", available ?: JSONObject.NULL)
-            .put("available_ram_percent", if (available != null && total != null && total > 0)
-                rounded(available * 100.0 / total) else JSONObject.NULL)
+            .put("available_ram_percent", availablePercent ?: JSONObject.NULL)
+            .put("swap_used_percent",swapPercent ?: JSONObject.NULL)
+            .put("memory_advisory",advisory)
             .put("swap_total_kib", swapTotal ?: JSONObject.NULL)
             .put("swap_used_kib", if (swapTotal != null && swapFree != null)
                 (swapTotal - swapFree).coerceAtLeast(0) else JSONObject.NULL)

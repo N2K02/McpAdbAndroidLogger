@@ -157,6 +157,12 @@ class DeviceDiagnosticsTest {
         assertTrue(missing.isNull("available_ram_kib"))
     }
 
+    @Test fun lowRamAndHighSwapAdvisoryDoesNotInventPsi(){
+        val report=DeviceDiagnostics.parseMemory("MemTotal: 10000 kB\nMemAvailable: 900 kB\nSwapTotal: 5000 kB\nSwapFree: 500 kB")
+        assertEquals("low_ram_and_high_swap",report.getString("memory_advisory"))
+        assertEquals(90.0,report.getDouble("swap_used_percent"),0.01)
+        assertEquals("unavailable",report.getString("psi_status"))
+    }
     @Test fun psiFailuresReportWhyUnavailableWithoutInventingStallPercentages() {
         val denied = DeviceDiagnostics.parseMemory("""
             MemTotal: 8192000 kB

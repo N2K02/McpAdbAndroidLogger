@@ -66,6 +66,24 @@ class IncidentEvidenceTest {
         assertEquals(setOf("native_crash","anr"),p.map{it.getString("kind")}.toSet())
         assertEquals(2,p.size);assertFalse(p.toString().contains("private reason"))
     }
+    @Test fun verifiedSystemAppObfuscatedFramesCauseChainAndSeparatePids(){
+        val pkg="com.example.preinstalled"
+        val rows=listOf(row(1,"AndroidRuntime","FATAL EXCEPTION: main"),
+            row(2,"AndroidRuntime","Process: $pkg:worker, PID: 123"),
+            row(3,"AndroidRuntime","java.lang.RuntimeException: private text"),
+            row(4,"AndroidRuntime","Caused by: java.lang.IllegalStateException: private detail"),
+            row(5,"AndroidRuntime","    at ab.cd(:$pkg@100@1.0-release:42)"),
+            row(6,"AndroidRuntime","    at ab.ef(:com.example.other@100:99)"),
+            row(7,"AndroidRuntime","java.lang.NullPointerException",pid="999"))
+        val report=IncidentEvidence.collect(rows,mapOf(pkg to "10100"),t+10,"synthetic_fixture").single()
+        assertEquals(pkg,report.getString("package_name"))
+        assertEquals("ab.cd:42",report.getJSONArray("app_frames").getString(0))
+        assertEquals(1,report.getJSONArray("app_frames").length())
+        assertEquals("java.lang.IllegalStateException",report.getJSONArray("cause_classes").getString(1))
+        assertFalse(report.toString().contains("private detail"))
+        val triage=CrashTriageDiagnostics.summarize(rows,"",mapOf(pkg to "10100"))
+        assertEquals(1,triage.getInt("event_count"))
+    }
     @Test fun healthOnlySelectedUidNoOtherAppOrRawSecrets(){
         val power=JSONArray().put(JSONObject().put("uid",10100).put("estimated_mah_since_charge",3.5).put("package_or_uid","com.example.app"))
             .put(JSONObject().put("uid",10500).put("estimated_mah_since_charge",42).put("package_or_uid","private.other.app"))

@@ -9,45 +9,13 @@ import org.json.JSONObject
  * System-UID events are not attributed to arbitrary third-party applications.
  */
 internal object CrashTriageDiagnostics {
-    private val exception = Regex("""\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:Exception|Error))\b""")
-    private val signal = Regex("""(?i)\b(?:fatal signal|signal)\s+(\d{1,2})\b""")
-    private val crashTag = Regex("""(?i)(?:AndroidRuntime|DEBUG|libc|crash)""")
-    private val anrTag = Regex("""(?i)(?:am_anr|ActivityManager)""")
-
-    private fun failure(event: LogEvent): Boolean {
-        val msg = event.message
-        return event.tag == "am_anr" ||
-            msg.contains("FATAL EXCEPTION", true) ||
-            msg.contains("Fatal signal", true) ||
-            msg.contains("ANR in ", true) ||
-            (event.level in listOf("E", "F") && (
-                crashTag.containsMatchIn(event.tag) && exception.containsMatchIn(msg) ||
-                    anrTag.containsMatchIn(event.tag) && msg.contains("not responding", true)))
-    }
-
-    private fun signature(event: LogEvent): Pair<String, String> {
-        val msg = event.message
-        return when {
-            event.tag == "am_anr" ||
-                msg.contains("ANR in ", true) || msg.contains("not responding", true) ->
-                "anr" to "application_not_responding"
-            signal.containsMatchIn(msg) -> "native_crash" to
-                ("signal_" + (signal.find(msg)?.groupValues?.get(1) ?: "unknown"))
-            msg.contains("FATAL EXCEPTION", true) -> "java_crash" to
-                (exception.find(msg)?.groupValues?.get(1)?.take(100) ?: "fatal_exception")
-            exception.containsMatchIn(msg) -> "java_crash" to
-                (exception.find(msg)?.groupValues?.get(1)?.take(100) ?: "exception")
-            else -> "crash" to "unclassified_crash"
-        }
-    }
-
     private data class Aggregate(val key: Triple<String,String,String>, val count:Int,
         val first:Long, val last:Long, val tags:List<String>)
     internal val nativeConfirmed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun key(event:LogEvent):Triple<String,String,String> {
-        val (kind, signature) = signature(event)
-        return Triple(kind, signature, event.uid.take(16))
+        val kind=when(event.tag){"AndroidRuntime"->"java_crash";"libc"->"native_crash";else->"anr"}
+        return Triple(kind,event.message,event.uid.take(16))
     }
 
     private fun managed(evidence:List<LogEvent>, limit:Int):List<Aggregate> =
@@ -106,8 +74,22 @@ internal object CrashTriageDiagnostics {
         require(pkg.isBlank() || PerformanceDiagnostics.validPackage(pkg))
         val uid = if (pkg.isBlank()) null else uids[pkg]
         val allowed = if (pkg.isBlank()) events else if (uid == null) emptyList()
-            else events.filter { it.uid == uid }
-        val evidence = allowed.filter(::failure).takeLast(200)
+            else events.filter { IncidentEvidence.uidIdentity(it.uid) == uid }
+        val reports=IncidentEvidence.collect(allowed,uids,allowed.maxOfOrNull{it.epochMillis}?:0,
+            "existing_logcat_read",maxMarkers=200,maxAge=Long.MAX_VALUE)
+        val markers=allowed.filter { e ->
+            (e.tag=="AndroidRuntime"&&e.message.startsWith("FATAL EXCEPTION"))||
+            (e.tag=="libc"&&e.message.contains("Fatal signal"))||
+            e.tag=="am_anr"||e.tag=="ActivityManager"&&e.message.contains("ANR in ")
+        }.associateBy { e ->
+            val kind=when(e.tag){"AndroidRuntime"->"java_crash";"libc"->"native_crash";else->"anr"}
+            IncidentEvidence.digest("$kind|${e.epochMillis}|${IncidentEvidence.uidIdentity(e.uid)}|${e.pid}")
+        }
+        val evidence=reports.asReversed().mapNotNull { r ->
+            val marker=markers[r.getString("id")]?:return@mapNotNull null
+            if(pkg.isNotBlank()&&r.optString("package_name")!=pkg)return@mapNotNull null
+            marker.copy(message=r.getString("signature"))
+        }
         val cap=limit.coerceIn(1,50)
         val groups=(if(preferNative) native(evidence,cap) else null) ?: managed(evidence,cap)
         val rows = JSONArray()
@@ -133,7 +115,7 @@ internal object CrashTriageDiagnostics {
             .put("coverage", "Crashes for as long as Android's crash buffer holds them, also from " +
                 "earlier days, until a restart or a cleared Logcat. Freezes only while their rows last. " +
                 "App filters use verified UID and omit system-UID events even if they mention the package.")
-            .put("notes", "Grouped signatures are heuristic. Absence of matches does not prove " +
+            .put("notes", "Counts distinct bounded incident markers, not stack trace lines. Absence of matches does not prove " +
                 "the app has not crashed. Raw stack traces, device paths and event messages are omitted.")
     }
 }

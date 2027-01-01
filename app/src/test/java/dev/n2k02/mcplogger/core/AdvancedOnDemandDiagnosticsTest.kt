@@ -21,7 +21,7 @@ class AdvancedOnDemandDiagnosticsTest {
         val r = CrashTriageDiagnostics.summarize(events, "com.example.app",
             mapOf("com.example.app" to "10123"))
         assertEquals("events_detected", r.getString("status"))
-        assertEquals(3, r.getInt("event_count"))
+        assertEquals(2, r.getInt("event_count"))
         val body = r.toString()
         assertFalse(body.contains("secret token"))
         assertFalse(body.contains("/data/user/private"))

@@ -79,10 +79,10 @@ internal object IncidentArchiveDevice {
         val previous=prefs(c).getLong("heartbeat_cursor_ms",0)
         val latestWindow=if(automatic&&previous in 1..now)
             (previous-120_000L).coerceAtLeast(0) else 0L
-        val reports=IncidentEvidence.collect(rows,uids,now,source).filter{it.optLong("event_at_ms")>=latestWindow}
+        val reports=IncidentEvidence.collect(rows,uids,now,source)
         return synchronized(this) {
             if(!enabled(c)||(automatic&&!automaticAllowed(c)))return@synchronized 0
-            val added=if(reports.isNotEmpty())store(c).append(reports) else 0
+            val added=if(reports.isNotEmpty())store(c).append(reports,latestWindow) else 0
             if(added>0)android.util.Log.i("LoggerIncident","Structured incident capture: candidates=${reports.size}, stored=$added")
             if(automatic){
                 prefs(c).edit().putLong("heartbeat_cursor_ms",now).apply()
@@ -159,6 +159,6 @@ internal class IncidentScanGate {
             (previous<=0 || now>=previous && now-previous>=INTERVAL_MS)
         // Filter system/event ANR rows first then crash-only context. Strictly fixed,
         // bounded output, no caller interpolation or system clearing.
-        const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b crash -v uid -v epoch -d -t 300"
+        const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b crash -v uid -v epoch -d -t 1500"
     }
 }
