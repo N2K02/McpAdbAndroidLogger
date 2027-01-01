@@ -18,7 +18,8 @@ internal object OnDemandSystemDiagnostics {
     private const val TIMEOUT_MS = 9_000L
     private val serviceRecord = Regex("""ServiceRecord\{[^\n]{0,220}""")
     private val thermalStatus = Regex("""(?i)(?:Thermal Status|mStatus|status)\s*[:=]\s*(\d{1,2})""")
-    private val temp = Regex("""(?i)(?:Temperature\{[^}]{0,200}\}|(?:cpu|gpu|skin|battery)[^\n]{0,120})""")
+    private val temp = Regex("""(?i)\bTemperature\{[^}]{0,200}\}""")
+    private val temperatureType=Regex("""(?i)\b(?:mType|type)\s*=\s*(\d{1,2})\b""")
     private val number = Regex("""(?i)(?:mValue=|value=|temperature=|temp=)\s*(-?\d+(?:\.\d+)?)""")
     private fun outputUnavailable(output: String): Boolean {
         val lower = output.trim().lowercase()
@@ -261,18 +262,19 @@ internal object OnDemandSystemDiagnostics {
             ?.takeIf { it in 0..6 }
         val readings = mutableListOf<Pair<String,Double>>()
         for (line in output.lineSequence().take(1600)) {
-            val trimmed = line.trim()
-            if (!temp.containsMatchIn(trimmed)) continue
-            val type = when {
-                trimmed.contains("CPU", true) -> "cpu"
-                trimmed.contains("GPU", true) -> "gpu"
-                trimmed.contains("SKIN", true) -> "skin"
-                trimmed.contains("BATTERY", true) -> "battery"
+            for(match in temp.findAll(line).take(64)){
+            val trimmed=match.value
+            val type = when(temperatureType.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()){
+                0 -> "cpu"
+                1 -> "gpu"
+                2 -> "battery"
+                3 -> "skin"
                 else -> continue
             }
             val value = number.find(trimmed)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?.takeIf { it.isFinite() && it in 0.1..180.0 } ?: continue
             readings.add(type to value)
+            }
         }
         // A cold device may legitimately report low values. Only flag CPU/GPU readings
         // inconsistent with a simultaneously warm battery or skin; do not invent replacements.

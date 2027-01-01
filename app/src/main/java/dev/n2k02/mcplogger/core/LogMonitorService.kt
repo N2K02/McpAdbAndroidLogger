@@ -243,12 +243,10 @@ class LogMonitorService : Service() {
                         MonitorState.packageUids.value.isNotEmpty(), force)) {
                     return@withLock MonitorState.packages.value
                 }
-                val output = AdbTransport.exec("pm list packages -3 -U; echo __MCP_ALL_PACKAGES__; pm list packages -U",
+                val output = AdbTransport.exec(PackageListParser.INVENTORY_COMMAND,
                     timeoutMs = 12000).getOrThrow()
-                val sections = output.split("__MCP_ALL_PACKAGES__", limit = 2)
-                val known = PackageListParser.parse(sections[0])
-                val all = sections.getOrNull(1)?.let(PackageListParser::parse).orEmpty()
-                MonitorState.diagnosticPackageUids.value = all.ifEmpty { known }
+                val (known,all) = PackageListParser.inventory(output)
+                MonitorState.diagnosticPackageUids.value = all
                 MonitorState.packageUids.value = known
                 MonitorState.packages.value = known.keys.sorted().take(500)
                 lastPackagesRefreshedAtMs = SystemClock.elapsedRealtime()

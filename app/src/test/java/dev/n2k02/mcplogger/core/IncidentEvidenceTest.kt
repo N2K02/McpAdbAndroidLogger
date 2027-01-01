@@ -83,6 +83,7 @@ class IncidentEvidenceTest {
         assertFalse(report.toString().contains("private detail"))
         val triage=CrashTriageDiagnostics.summarize(rows,"",mapOf(pkg to "10100"))
         assertEquals(1,triage.getInt("event_count"))
+        assertEquals(pkg,triage.getJSONArray("signatures").getJSONObject(0).getString("package_name"))
     }
     @Test fun healthOnlySelectedUidNoOtherAppOrRawSecrets(){
         val power=JSONArray().put(JSONObject().put("uid",10100).put("estimated_mah_since_charge",3.5).put("package_or_uid","com.example.app"))

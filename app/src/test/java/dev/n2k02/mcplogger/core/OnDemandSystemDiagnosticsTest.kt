@@ -65,6 +65,13 @@ class OnDemandSystemDiagnosticsTest {
                 .getString("status"))
     }
 
+    @Test fun thermalUsesActualSensorTypeAndAllRecordsOnOneLine(){
+        val data=OnDemandSystemDiagnostics.parseThermal("Temperature{mName=cpu_skin, mValue=34.0, mType=3}, Temperature{mName=cpu, mValue=53.0, mType=0}, CoolingDevice{mName=cpu, mValue=10, mType=0}")
+        val rows=data.getJSONArray("temperatures")
+        assertEquals(2,rows.length())
+        assertEquals("skin",rows.getJSONObject(0).getString("type"))
+        assertEquals("cpu",rows.getJSONObject(1).getString("type"))
+    }
     @Test fun thermalFlagsColdProcessorReadingsOnlyWhenDeviceIsWarm(){
         val hot=OnDemandSystemDiagnostics.parseThermal("""
             Thermal Status: 1

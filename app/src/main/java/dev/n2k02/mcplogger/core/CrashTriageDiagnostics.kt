@@ -9,30 +9,34 @@ import org.json.JSONObject
  * System-UID events are not attributed to arbitrary third-party applications.
  */
 internal object CrashTriageDiagnostics {
-    private data class Aggregate(val key: Triple<String,String,String>, val count:Int,
+    private data class Key(val kind:String,val signature:String,val uid:String,val pkg:String?)
+    private data class Evidence(val event:LogEvent,val pkg:String?)
+    private data class Aggregate(val key: Key, val count:Int,
         val first:Long, val last:Long, val tags:List<String>)
     internal val nativeConfirmed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private fun key(event:LogEvent):Triple<String,String,String> {
+    private fun key(evidence:Evidence):Key {
+        val event=evidence.event
         val kind=when(event.tag){"AndroidRuntime"->"java_crash";"libc"->"native_crash";else->"anr"}
-        return Triple(kind,event.message,event.uid.take(16))
+        return Key(kind,event.message,IncidentEvidence.uidIdentity(event.uid)?:event.uid.take(16),evidence.pkg)
     }
 
-    private fun managed(evidence:List<LogEvent>, limit:Int):List<Aggregate> =
+    private fun managed(evidence:List<Evidence>, limit:Int):List<Aggregate> =
         evidence.groupBy(::key).entries.sortedByDescending { it.value.size }.take(limit).map { (key, matched) ->
-            Aggregate(key, matched.size, matched.minOf { it.epochMillis }, matched.maxOf { it.epochMillis },
-                matched.map { SensitiveLogRedactor.redact(it.tag).take(80) }.distinct().take(4))
+            Aggregate(key, matched.size, matched.minOf { it.event.epochMillis }, matched.maxOf { it.event.epochMillis },
+                matched.map { SensitiveLogRedactor.redact(it.event.tag).take(80) }.distinct().take(4))
         }
 
-    private fun native(evidence:List<LogEvent>, limit:Int):List<Aggregate>? {
+    private fun native(evidence:List<Evidence>, limit:Int):List<Aggregate>? {
         if (evidence.isEmpty() || !NativeLogRows.available) return null
-        val groupIds = LinkedHashMap<Triple<String,String,String>,Int>()
+        val groupIds = LinkedHashMap<Key,Int>()
         val tagIds = LinkedHashMap<String,Int>()
         val redactedTags = HashMap<String,String>()
         val keys = IntArray(evidence.size*2)
         val times = LongArray(evidence.size)
-        for ((index,event) in evidence.withIndex()) {
-            keys[index*2] = groupIds.getOrPut(key(event)) { groupIds.size }
+        for ((index,item) in evidence.withIndex()) {
+            val event=item.event
+            keys[index*2] = groupIds.getOrPut(key(item)) { groupIds.size }
             val tag=redactedTags.getOrPut(event.tag) { SensitiveLogRedactor.redact(event.tag).take(80) }
             keys[index*2+1]=tagIds.getOrPut(tag){tagIds.size}
             times[index]=event.epochMillis
@@ -88,16 +92,17 @@ internal object CrashTriageDiagnostics {
         val evidence=reports.asReversed().mapNotNull { r ->
             val marker=markers[r.getString("id")]?:return@mapNotNull null
             if(pkg.isNotBlank()&&r.optString("package_name")!=pkg)return@mapNotNull null
-            marker.copy(message=r.getString("signature"))
+            Evidence(marker.copy(message=r.getString("signature")),r.optString("package_name").takeUnless{it.isBlank()||it=="null"})
         }
         val cap=limit.coerceIn(1,50)
         val groups=(if(preferNative) native(evidence,cap) else null) ?: managed(evidence,cap)
         val rows = JSONArray()
         for ((key, count, first, last, tags) in groups) {
-            val (kind, signature, eventUid) = key
+            val (kind, signature, eventUid, eventPackage) = key
             rows.put(JSONObject().put("type", kind)
                 .put("signature", signature)
                 .put("uid", eventUid)
+                .put("package_name",eventPackage?:JSONObject.NULL)
                 .put("count", count)
                 .put("first_seen_ms", first)
                 .put("last_seen_ms", last)

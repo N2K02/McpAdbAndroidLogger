@@ -30,6 +30,13 @@ class AdvancedOnDemandDiagnosticsTest {
         assertTrue(r.getJSONArray("signatures").length() > 0)
     }
 
+    @Test fun fullPackageInventoryKeepsPickerSeparateAndHandlesUnavailableFullList(){
+        val (thirdParty,all)=PackageListParser.inventory("package:com.example.app uid:10100\n__MCP_ALL_PACKAGES__\npackage:com.example.system uid:10101\npackage:com.example.app uid:10100")
+        assertEquals(setOf("com.example.app"),thirdParty.keys)
+        assertEquals(setOf("com.example.app","com.example.system"),all.keys)
+        val (fallback,known)=PackageListParser.inventory("package:com.example.app uid:10100\n__MCP_ALL_PACKAGES__\nPermission denied")
+        assertEquals(fallback,known)
+    }
     @Test fun triageFailsClosedForUnverifiedPackageAndEmptyBuffers() {
         val events = listOf(event(1, "1000", "ActivityManager", "E",
             "ANR in com.example.app"))
@@ -92,7 +99,7 @@ class AdvancedOnDemandDiagnosticsTest {
     @Test fun compareNativeAndManagedTriageEndToEndWithoutClaimingPhoneGains() {
         if(!NativeLogRows.available) return
         val events=List(1800){i->event(i.toLong(), "10123","AndroidRuntime","E",
-            "java.lang.IllegalStateException synthetic fixture")}
+            if(i%3==0) "FATAL EXCEPTION: main" else "java.lang.IllegalStateException synthetic fixture")}
         val expected=CrashTriageDiagnostics.summarize(events,"",emptyMap(),25,false).toString()
         val old=mutableListOf<Long>(); val new=mutableListOf<Long>()
         repeat(32){i->
