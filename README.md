@@ -683,3 +683,5 @@ The diagnostic parser also batches bounded multi-marker incident correlation, nu
 See [experimental deployments](docs/experimental-deployments.md) for the local per-app Stable / Experimental / Disabled channel selector, verification requirements, installation history and MCP deployment commands. Stable channel requires a newer release and a verified main-branch APK build; it never downgrades a newer experimental version.
 
 Deployment settings now show searchable installed apps, per-app approval switches, four release channels and independent automatic-check and MCP-triggered modes. See [deployment documentation](docs/experimental-deployments.md) for compatible sources and unattended operation requirements.
+
+APK installations now uses one explicit global consent switch and a direct release APK URL rather than per-app setup. See [installation workflow](docs/experimental-deployments.md).

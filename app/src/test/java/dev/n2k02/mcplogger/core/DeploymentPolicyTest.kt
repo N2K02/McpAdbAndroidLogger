@@ -71,17 +71,29 @@ class DeploymentPolicyTest {
         assertEquals(listOf(t),DeploymentPolicy.approvedTargets(emptyList(),t,true))
         assertTrue(DeploymentPolicy.approvedTargets(listOf(t),t,false).isEmpty())
     }
+    @Test fun directUrlInfersSourceAndChannelWithoutApprovalList() {
+        val base="https://github.com/N2K02/AIDX/releases/download/"
+        assertEquals(ReleaseChannel.STABLE,DeploymentPolicy.directRelease(base+"v1.0/AIDX.apk")?.channel)
+        assertEquals(ReleaseChannel.BETA,DeploymentPolicy.directRelease(base+"v1.0-beta1/AIDX.apk")?.channel)
+        assertEquals(ReleaseChannel.ALPHA,DeploymentPolicy.directRelease(base+"v1.0-alpha1/AIDX.apk")?.channel)
+        assertEquals(ReleaseChannel.EXPERIMENTAL,DeploymentPolicy.directRelease(base+"experimental-pr-6-run-98/AIDX.apk")?.channel)
+        assertNull(DeploymentPolicy.directRelease("https://evil.example/a.apk"))
+        assertNull(DeploymentPolicy.directRelease(base+"v1.0/AIDX.apk?x=1"))
+        assertNull(DeploymentPolicy.directRelease(base+"../AIDX.apk"))
+    }
     @Test fun remoteQueueCannotSupplyArbitraryArgumentsOrSelectAnotherDevice() {
         var calls=0
         fun call(args:JSONObject):JSONObject=LocalMcpProtocol.execute(JSONObject().put("jsonrpc","2.0").put("id",1)
             .put("method","tools/call").put("params",JSONObject().put("name","queue_experimental_update").put("arguments",args)),
             deviceIdentity=JSONObject().put("device_id","phone"),
             deploymentReader={_,_->calls++;JSONObject().put("status","queued")})!!
-        val good=JSONObject().put("device_id","phone").put("package_name","com.aidx.app")
+        val good=JSONObject().put("device_id","phone").put("apk_url","https://github.com/N2K02/AIDX/releases/download/experimental-pr-6-run-98/AIDX.apk")
         assertFalse(call(good).has("error"))
         assertEquals(-32602,call(JSONObject(good.toString()).put("url","https://example.org/a.apk")).getJSONObject("error").getInt("code"))
         assertEquals(-32602,call(JSONObject(good.toString()).put("device_id","other")).getJSONObject("error").getInt("code"))
         assertEquals(-32602,call(JSONObject(good.toString()).put("package_name","dev.n2k02.localadb")).getJSONObject("error").getInt("code"))
-        assertEquals(1,calls)
+        assertFalse(call(JSONObject(good.toString()).put("package_name","com.aidx.app")).has("error"))
+        assertEquals(-32602,call(JSONObject().put("device_id","phone").put("package_name","com.aidx.app")).getJSONObject("error").getInt("code"))
+        assertEquals(2,calls)
     }
 }

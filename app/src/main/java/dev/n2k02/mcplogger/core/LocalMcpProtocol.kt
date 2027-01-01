@@ -8,7 +8,7 @@ internal object LocalMcpProtocol {
     const val VERSION = "2025-11-25"
     // Readable through the original get_device_status tool even when an MCP client
     // still has an old tools/list cache. Never starts a shell diagnostic.
-    const val CATALOG_REVISION = "2027-01-01-verified-deployment-1"
+    const val CATALOG_REVISION = "2027-01-02-url-deployment-2"
     private val names = listOf("get_device_status", "list_installed_apps", "get_live_logs",
         "search_logs", "get_crashes", "get_anrs", "get_cpu_usage",
         "get_frame_timing", "get_performance_snapshot", "get_decoder_surface_profile",
@@ -82,9 +82,9 @@ internal object LocalMcpProtocol {
                             require(deviceIdentity != null && args.opt("device_id") is String &&
                                 args.optString("device_id") == deviceIdentity.optString("device_id"))
                             val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name", "apk_url") else setOf("device_id")
-                            require(args.keys().asSequence().toSet().let { keys -> keys.all { it in allowed } && keys.contains("device_id") && (name != "queue_experimental_update" || keys.contains("package_name")) })
-                            if (args.has("apk_url")) require(args.opt("apk_url") is String && args.optString("apk_url").startsWith("https://github.com/") && args.optString("apk_url").length <= 1000)
-                            if (name == "queue_experimental_update") require(args.opt("package_name") is String && DeploymentPolicy.allowedPackage(args.optString("package_name")))
+                            require(args.keys().asSequence().toSet().let { keys -> keys.all { it in allowed } && keys.contains("device_id") && (name != "queue_experimental_update" || keys.contains("apk_url")) })
+                            if (args.has("apk_url")) require(args.opt("apk_url") is String && DeploymentPolicy.directRelease(args.optString("apk_url")) != null)
+                            if (name == "queue_experimental_update" && args.has("package_name")) require(args.opt("package_name") is String && DeploymentPolicy.allowedPackage(args.optString("package_name")))
                         }
                         val output = if (name in deploymentTools) {
                             deploymentReader?.invoke(name,args) ?: throw IllegalStateException("Deployment unavailable")
@@ -176,8 +176,8 @@ internal object LocalMcpProtocol {
             "Read one complete structured incident report; receipt is only valid after a complete response",
             "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
             "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
-            "Read local experimental deployment status and explicitly approved target packages",
-            "Queue an unattended verified APK update for a locally approved package and its selected stable, experimental, beta or alpha channel. Optionally supply its exact GitHub release APK URL; device verifies source, successful CI, digest and signer."
+            "Read global APK installation consent, queued requests and installation history",
+            "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity."
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->
@@ -262,8 +262,8 @@ internal object LocalMcpProtocol {
                 if (name in deploymentTools) {
                     fields.put("device_id", JSONObject().put("type", "string").put("description", "Exact selected device_id from device status"))
                     if (name == "queue_experimental_update") {
-                        fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact locally approved installed app package"))
-                        fields.put("apk_url", JSONObject().put("type","string").put("description","Optional exact GitHub release APK URL from the approved repository and channel"))
+                        fields.put("package_name", JSONObject().put("type", "string").put("description", "Optional expected installed package name; APK identity is verified"))
+                        fields.put("apk_url", JSONObject().put("type","string").put("description","Exact public GitHub release APK URL; any supported release channel"))
                     }
                 }
                 val schema = JSONObject().put("type", "object").put("properties", fields)
@@ -275,7 +275,7 @@ internal object LocalMcpProtocol {
                     if(name=="capture_health_incident")required.put("package_name")
                     schema.put("required",required)
                 }
-                if (name in deploymentTools) schema.put("required", JSONArray().put("device_id").apply { if (name == "queue_experimental_update") put("package_name") })
+                if (name in deploymentTools) schema.put("required", JSONArray().put("device_id").apply { if (name == "queue_experimental_update") put("apk_url") })
                 if (name == "search_logs") schema.put("required", JSONArray().put("query"))
                 if (name in setOf("get_frame_timing", "get_decoder_surface_profile", "get_app_runtime", "get_app_ops",
                         "get_app_services", "get_app_audio_state", "get_app_jobs"))

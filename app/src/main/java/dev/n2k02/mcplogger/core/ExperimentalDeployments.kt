@@ -25,61 +25,38 @@ import java.security.MessageDigest
 internal object ExperimentalDeployments {
     private const val PREFS = "experimental_deployments"
     private val wake = Channel<Unit>(Channel.CONFLATED)
-    private data class Request(val remote: Boolean, val url: String?, val deadline: Long = android.os.SystemClock.elapsedRealtime() + 24 * 60 * 60 * 1000L)
+    private data class Request(val url: String, val pkg: String?, val id: String = java.util.UUID.randomUUID().toString(),
+        val generation: Long, val deadline: Long = android.os.SystemClock.elapsedRealtime() + 24 * 60 * 60 * 1000L)
     private val queued = linkedMapOf<String,Request>()
     private val loop = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val consentGeneration = java.util.concurrent.atomic.AtomicLong()
     @Volatile private var transfer: VerifiedUpdateSession? = null
+    @Volatile private var activeRequest: Request? = null
     val current = MutableStateFlow("Idle")
     val revision = MutableStateFlow(0)
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    fun config(c: Context) = prefs(c).getString("targets","").orEmpty()
-    fun enabled(c: Context) = prefs(c).getBoolean("enabled",false)
-    fun remote(c: Context) = prefs(c).getBoolean("remote",false)
-    private fun channelKey(t: DeploymentTarget) = "channel:${t.repository}:${t.packageName}"
-    fun targets(c: Context) = runCatching { DeploymentPolicy.targets(config(c)).map { t ->
-        val channel = prefs(c).getString(channelKey(t), ReleaseChannel.EXPERIMENTAL.name)
-        t.copy(channel = ReleaseChannel.entries.firstOrNull { it.name == channel } ?: ReleaseChannel.DISABLED)
-    } }.getOrDefault(emptyList())
-    @Synchronized fun setChannel(c: Context, t: DeploymentTarget, channel: ReleaseChannel) {
-        check(t in targets(c))
-        check(prefs(c).edit().putString(channelKey(t),channel.name).commit())
-        cancelTransfer()
-        synchronized(queued) { queued.remove(t.packageName) }
-        revision.value++
-        wake.trySend(Unit)
-    }
-    fun lastCheck(c: Context, pkg: String) = prefs(c).getString("check:$pkg","Not checked").orEmpty()
-    @Synchronized fun setApproval(c: Context, target: DeploymentTarget, approved: Boolean) {
-        if (approved) {
-            val info = c.packageManager.getApplicationInfo(target.packageName, 0)
-            require(info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 && c.packageManager.getLaunchIntentForPackage(target.packageName) != null)
-        }
-        val next = DeploymentPolicy.approvedTargets(targets(c),target,approved)
-        val edit = prefs(c).edit().putString("targets",next.joinToString("\n") { "${it.repository}=${it.packageName}" })
-        if (approved) edit.putString(channelKey(target),target.channel.name) else edit.remove(channelKey(target))
-        check(edit.commit())
-        cancelTransfer()
-        synchronized(queued) { queued.remove(target.packageName) }
-        revision.value++
-        wake.trySend(Unit)
-    }
-    @Synchronized fun setControls(c: Context, on: Boolean, remoteOn: Boolean) = configure(c,config(c),on,remoteOn)
-    @Synchronized fun configure(c: Context, text: String, on: Boolean, remoteOn: Boolean) {
-        DeploymentPolicy.targets(text)
-        // No approved targets is a safe idle state.
-        check(prefs(c).edit().putString("targets",text).putBoolean("enabled",on).putBoolean("remote",remoteOn).commit())
+    // Never silently expand a previous per-app authorization to all apps.
+    fun remote(c: Context) = prefs(c).getBoolean("global_url_install_consent",false)
+    @Synchronized fun setGlobalConsent(c: Context, on: Boolean) {
+        check(prefs(c).edit().putBoolean("global_url_install_consent",on)
+            .remove("targets").remove("enabled").remove("remote").commit())
+        consentGeneration.incrementAndGet()
         cancelTransfer()
         synchronized(queued) { queued.clear() }
         revision.value++
         wake.trySend(Unit)
     }
     fun cancelTransfer() { transfer?.cancel() }
-    private fun allowed(c: Context, target: DeploymentTarget, remoteRequest: Boolean): Boolean =
-        (if (remoteRequest) remote(c) else enabled(c)) && target.channel != ReleaseChannel.DISABLED && target in targets(c) && MonitorState.foregroundServiceActive.value &&
-        !LogMonitorService.quitLifecycle.quitting && !AdbRecoverySettings.manuallyQuit(c) &&
-        android.os.Process.myUid() / 100000 == 0 &&
+    private fun authorized(c: Context, request: Request) =
+        remote(c) && request.generation == consentGeneration.get() &&
+        android.os.SystemClock.elapsedRealtime() < request.deadline &&
+        MonitorState.foregroundServiceActive.value && !LogMonitorService.quitLifecycle.quitting &&
+        !AdbRecoverySettings.manuallyQuit(c) && android.os.Process.myUid() / 100000 == 0
+    private fun ready(c: Context) =
         c.getSystemService(PowerManager::class.java)?.isInteractive == true &&
-        c.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+        c.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false &&
+        ShizukuHostAdapter.current()?.state?.value?.connected == true
+    private fun allowed(c: Context, request: Request) = authorized(c,request) && ready(c)
     @Synchronized fun history(c: Context): List<JSONObject> {
         val a = runCatching { JSONArray(prefs(c).getString("history","[]")) }.getOrDefault(JSONArray())
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
@@ -90,65 +67,65 @@ internal object ExperimentalDeployments {
         check(prefs(c).edit().putString("history",JSONArray(entries).toString()).commit())
         revision.value++
     }
-    fun status(c: Context, includeHistory: Boolean = false): JSONObject = JSONObject().put("enabled",enabled(c)).put("remote_enabled",remote(c))
+    fun status(c: Context, includeHistory: Boolean = false): JSONObject = JSONObject()
+        .put("enabled",remote(c)).put("remote_enabled",remote(c)).put("authorization","global_verified_updates")
         .put("activity",current.value).apply {
             if (includeHistory || remote(c)) {
-                put("queued_packages",JSONArray(synchronized(queued) { queued.keys.toList() }))
-                put("targets",JSONArray().apply { targets(c).forEach { t ->
-                    put(JSONObject().put("repository",DeploymentPolicy.fullRepository(t.repository)).put("package_name",t.packageName)
-                        .put("channel",t.channel.name.lowercase()).put("approved",true).put("eligible_for_mcp",remote(c) && t.channel != ReleaseChannel.DISABLED).put("last_check",prefs(c).getString("check:${t.packageName}","Not checked")))
-                } })
-                put("history",JSONArray(history(c).take(if (includeHistory) 40 else 5)))
+                put("queued",JSONArray(synchronized(queued) { queued.values.map { requestInfo(it) } }))
+                activeRequest?.let { put("active_request",requestInfo(it)) }
+                put("history",JSONArray(history(c).take(if (includeHistory) 40 else 10)))
             }
         }
-    fun queue(c: Context, pkg: String, remoteRequest: Boolean, apkUrl: String? = null): JSONObject {
-        val target = targets(c).firstOrNull { it.packageName == pkg && it.channel != ReleaseChannel.DISABLED }
-        if (target == null || !(if (remoteRequest) remote(c) else enabled(c)))
-            return JSONObject().put("status","not_authorized")
-        if (apkUrl != null && DeploymentPolicy.urlTag(target, apkUrl) == null)
-            return JSONObject().put("status","unapproved_release_url")
+    private fun requestInfo(r: Request) = JSONObject().put("id",r.id).put("apk_url",r.url)
+        .put("package_name",r.pkg ?: JSONObject.NULL)
+    @Synchronized fun queue(c: Context, apkUrl: String, pkg: String? = null): JSONObject {
+        if (!remote(c)) return JSONObject().put("status","not_authorized")
+        if (DeploymentPolicy.directRelease(apkUrl) == null || (pkg != null && !DeploymentPolicy.allowedPackage(pkg)))
+            return JSONObject().put("status","invalid_release_request")
         if (!MonitorState.foregroundServiceActive.value) return JSONObject().put("status","logger_service_stopped")
-        synchronized(queued) { queued[pkg] = Request(remoteRequest,apkUrl) }
+        val request = synchronized(queued) {
+            val existing = activeRequest?.takeIf { it.url == apkUrl && it.pkg == pkg } ?: queued.values.firstOrNull { it.url == apkUrl && it.pkg == pkg }
+            if (existing != null) existing
+            else if (queued.size >= 100) null
+            else Request(apkUrl,pkg,generation=consentGeneration.get()).also { queued[it.id]=it }
+        } ?: return JSONObject().put("status","queue_full")
+        revision.value++
         wake.trySend(Unit)
-        return JSONObject().put("status","queued").put("package_name",pkg)
+        return requestInfo(request).put("status","queued")
     }
     suspend fun runLoop(c: Context) {
         if (!loop.compareAndSet(false,true)) return
-        var cursor = 0
         try {
-            // Remove only private staging left by a prior process death.
             File(c.cacheDir,"experimental-deployment").deleteRecursively()
             while (currentCoroutineContext().isActive) {
-                val list = targets(c).filter { it.channel != ReleaseChannel.DISABLED }
-                val request = synchronized(queued) { queued.entries.firstOrNull()?.let { it.key to it.value }?.also { queued.remove(it.first) } }
-                val target = if (request != null) list.firstOrNull { it.packageName == request.first }
-                    else if (!enabled(c) || list.isEmpty()) null else list[(cursor++ and Int.MAX_VALUE) % list.size]
-                if (target != null && allowed(c,target,request?.second?.remote == true)) {
-                    try { deploy(c,target,request != null,request?.second?.remote == true,request?.second?.url) }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { checkResult(c,target,e.message?.takeIf { it in SAFE_REASONS } ?: e.javaClass.simpleName) }
-                    finally { current.value = "Idle" }
-                } else if (target != null && request != null) {
-                    val pending = request.second
-                    if (pending.deadline > android.os.SystemClock.elapsedRealtime() && target in targets(c) &&
-                        (if (pending.remote) remote(c) else enabled(c))) {
-                        synchronized(queued) { if (!queued.containsKey(target.packageName)) queued[target.packageName] = pending }
-                        checkResult(c,target,"Waiting for device readiness")
-                        withTimeoutOrNull(30_000L) { wake.receive() }
-                        continue
-                    }
-                    checkResult(c,target,"Request expired or no longer authorized")
+                val request = synchronized(queued) { queued.values.firstOrNull()?.also { queued.remove(it.id) } }
+                if (request == null) { current.value="Idle"; wake.receive(); continue }
+                if (!authorized(c,request)) {
+                    recordFailure(c,request,"expired_or_revoked")
+                    continue
                 }
-                // Drain explicit requests before returning to rate-limited discovery.
-                if (synchronized(queued) { queued.isNotEmpty() }) continue
-                withTimeoutOrNull(300_000L) { wake.receive() }
+                if (!ready(c)) {
+                    synchronized(queued) { queued[request.id]=request }
+                    current.value="Waiting for unlocked phone and Shizuku"
+                    withTimeoutOrNull(30_000L) { wake.receive() }
+                    continue
+                }
+                activeRequest=request
+                try { deploy(c,request) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (history(c).none { it.optString("id")==request.id })
+                        recordFailure(c,request,e.message?.takeIf { it in SAFE_REASONS } ?: e.javaClass.simpleName)
+                } finally { activeRequest=null; current.value="Idle"; revision.value++ }
             }
-        } finally { cancelTransfer(); loop.set(false); current.value = "Idle" }
+        } finally { cancelTransfer(); activeRequest=null; loop.set(false); current.value="Idle" }
     }
-    private val SAFE_REASONS = setOf("No green experimental release","App is not installed","Shizuku not ready","NetworkCore unavailable","Release no longer authorized","APK verification failed","Installation failed","Launch failed","No newer experimental APK","GitHub metadata unavailable")
-    private fun checkResult(c: Context,t: DeploymentTarget,detail: String) {
-        prefs(c).edit().putString("check:${t.packageName}",detail).apply()
-        revision.value++
+    private val SAFE_REASONS = setOf("No green experimental release","App is not installed","Shizuku not ready","NetworkCore unavailable","Release no longer authorized","APK verification failed","Installation failed","Launch failed","GitHub metadata unavailable","No matching verified release")
+    private fun recordFailure(c: Context, request: Request, reason: String) {
+        val source=DeploymentPolicy.directRelease(request.url)
+        record(c,requestInfo(request).put("repository",source?.let { DeploymentPolicy.fullRepository(it.repository) }.orEmpty())
+            .put("channel",source?.channel?.label.orEmpty()).put("apk",request.url.substringAfterLast('/'))
+            .put("started_at_ms",System.currentTimeMillis()).put("status","not_installed").put("detail",reason))
     }
     private fun github(path: String): String {
         val connection = URL("https://api.github.com/repos/$path").openConnection() as javax.net.ssl.HttpsURLConnection
@@ -176,16 +153,19 @@ internal object ExperimentalDeployments {
     }
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
     @Suppress("DEPRECATION")
-    private fun verify(c: Context,t: DeploymentTarget,r: DeploymentRelease,file: File): android.content.pm.PackageInfo {
+    private fun verify(c: Context, request: Request,r: DeploymentRelease,file: File): android.content.pm.PackageInfo {
         val md = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input -> val b = ByteArray(65536); while (true) { val n = input.read(b); if (n < 0) break; md.update(b,0,n) } }
-        val hash = md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-        check(file.length() == r.size && hash == r.sha) { "APK verification failed" }
-        val installed = packageInfo(c,t.packageName)
-        val incoming = c.packageManager.getPackageArchiveInfo(file.absolutePath,flags) ?: error("APK verification failed")
-        val oldSigners = signers(installed)
-        check(incoming.packageName == t.packageName && version(incoming) == r.version && r.version > version(installed) &&
-            oldSigners.isNotEmpty() && signers(incoming) == oldSigners) { "APK verification failed" }
+        file.inputStream().use { input -> val b=ByteArray(65536); while (true) { val n=input.read(b); if(n<0) break; md.update(b,0,n) } }
+        val hash=md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(file.length()==r.size && hash==r.sha) { "APK verification failed" }
+        val incoming=c.packageManager.getPackageArchiveInfo(file.absolutePath,flags) ?: error("APK verification failed")
+        val pkg=incoming.packageName
+        check(DeploymentPolicy.allowedPackage(pkg) && (request.pkg==null || pkg==request.pkg)) { "APK verification failed" }
+        val installed=try { packageInfo(c,pkg) } catch (_: PackageManager.NameNotFoundException) { error("App is not installed") }
+        check(installed.applicationInfo?.let { it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)==0 }==true &&
+            c.packageManager.getLaunchIntentForPackage(pkg)!=null) { "App is not installed" }
+        val oldSigners=signers(installed)
+        check(version(incoming)==r.version && r.version>version(installed) && oldSigners.isNotEmpty() && signers(incoming)==oldSigners) { "APK verification failed" }
         return incoming
     }
     private fun find(c: Context,t: DeploymentTarget,installed: Long, apkUrl: String?): DeploymentRelease? {
@@ -194,7 +174,7 @@ internal object ExperimentalDeployments {
             val tag = requireNotNull(DeploymentPolicy.urlTag(t,apkUrl))
             JSONArray().put(JSONObject(github("$repo/releases/tags/$tag")))
         } else JSONArray(github("$repo/releases?per_page=30"))
-        val candidates = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { json -> DeploymentPolicy.release(t,json,installed) } }
+        val candidates = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { json -> DeploymentPolicy.release(t,json,installed,apkUrl) } }
         val r = candidates.filter { apkUrl == null || it.url == apkUrl }.maxByOrNull { it.version } ?: return null
         val ref = JSONObject(github("${DeploymentPolicy.fullRepository(t.repository)}/git/ref/tags/${r.tag}")).getJSONObject("object")
         check(ref.optString("type") == "commit") { "No green experimental release" }
@@ -205,42 +185,40 @@ internal object ExperimentalDeployments {
         val verified = (0 until runs.length()).map { runs.getJSONObject(it) }.firstOrNull { DeploymentPolicy.green(r,it,sha,built) } ?: error("No green experimental release")
         return r.copy(run = verified.getLong("run_number"))
     }
-    private suspend fun deploy(c: Context,t: DeploymentTarget,explicit: Boolean,remoteRequest: Boolean,apkUrl: String?) {
-        current.value = "Checking ${t.repository}"
-        val installed = try { packageInfo(c,t.packageName) } catch (_: PackageManager.NameNotFoundException) { error("App is not installed") }
-        check(installed.applicationInfo?.let { it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 } == true &&
-            c.packageManager.getLaunchIntentForPackage(t.packageName) != null) { "App is not installed" }
-        val shizuku = ShizukuHostAdapter.current()?.takeIf { it.state.value.connected } ?: error("Shizuku not ready")
-        val r = find(c,t,version(installed),apkUrl) ?: run { checkResult(c,t,"No newer ${t.channel.label.lowercase()} APK"); return }
-        if (!explicit && history(c).any { it.optString("package_name") == t.packageName && it.optLong("new_version_code") == r.version }) {
-            checkResult(c,t,"Already attempted; use Check now to retry"); return
-        }
-        check(allowed(c,t,remoteRequest)) { "Release no longer authorized" }
-        val stage = File(c.cacheDir,"experimental-deployment").canonicalFile
+    private suspend fun deploy(c: Context,request: Request) {
+        val source=requireNotNull(DeploymentPolicy.directRelease(request.url))
+        var t=DeploymentTarget(source.repository,request.pkg.orEmpty(),source.channel)
+        current.value="Checking ${t.repository}"
+        val shizuku=ShizukuHostAdapter.current()?.takeIf { it.state.value.connected } ?: error("Shizuku not ready")
+        val r=find(c,t,-1,request.url) ?: error("No matching verified release")
+        check(allowed(c,request)) { "Release no longer authorized" }
+        val stage=File(c.cacheDir,"experimental-deployment").canonicalFile
         check(!stage.exists() && stage.mkdirs())
-        val row = JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("package_name",t.packageName)
-            .put("repository",DeploymentPolicy.fullRepository(t.repository)).put("channel",t.channel.label).put("apk",r.name).put("tag",r.tag).put("run_number",r.run)
-            .put("built_commit",r.commit).put("old_version",installed.versionName ?: "").put("old_version_code",version(installed))
-            .put("new_version_code",r.version).put("sha256",r.sha).put("size_bytes",r.size).put("release_notes",r.notes)
-            .put("started_at_ms",System.currentTimeMillis()).put("status","downloading")
-        record(c,row)
+        val row=requestInfo(request).put("repository",DeploymentPolicy.fullRepository(t.repository))
+            .put("channel",t.channel.label).put("apk",r.name).put("tag",r.tag).put("run_number",r.run)
+            .put("built_commit",r.commit).put("new_version_code",r.version).put("sha256",r.sha)
+            .put("size_bytes",r.size).put("release_notes",r.notes).put("started_at_ms",System.currentTimeMillis()).put("status","downloading")
         var installedOk = false
         try {
+            record(c,row)
             current.value = "Downloading ${t.repository}"
             val complete = File(stage,"complete.part")
             val session = AndroidVerifiedUpdateTransfer.open(c,VerifiedUpdateRequest(r.url,r.size,r.sha,stage,complete,r.size * 3 + 1024L*1024)) {
-                allowed(c,t,remoteRequest)
+                allowed(c,request)
             }
             transfer = session
             val outcome = try { session.use { it.execute { n -> current.value = "Downloading ${t.repository} · ${n*100/r.size}%" } } } finally { transfer = null }
             check(outcome == VerifiedUpdateOutcome.Complete) { "NetworkCore unavailable" }
             val apk = File(stage,"verified.apk")
             check(complete.renameTo(apk))
-            val incoming = verify(c,t,r,apk)
+            val incoming = verify(c,request,r,apk)
+            t=t.copy(packageName=incoming.packageName)
+            val installed=packageInfo(c,t.packageName)
+            row.put("package_name",t.packageName).put("old_version",installed.versionName ?: "").put("old_version_code",version(installed))
             row.put("new_version",incoming.versionName ?: "").put("status","installing")
             record(c,row)
             current.value = "Installing ${t.repository}"
-            val installedResult = shizuku.deployVerified(t.packageName,apk) { allowed(c,t,remoteRequest) }
+            val installedResult = shizuku.deployVerified(t.packageName,apk) { allowed(c,request) }
             row.put("install_result",installedResult)
             // Read back the actual installed version, even if transport reported an error.
             val after = packageInfo(c,t.packageName)
@@ -250,7 +228,7 @@ internal object ExperimentalDeployments {
             record(c,row)
             if (installedOk || installedResult == "install_failed_after_stop") {
                 val component = c.packageManager.getLaunchIntentForPackage(t.packageName)?.component?.flattenToString()
-                if (component != null && component.matches(Regex("[A-Za-z0-9_.$/]+")) && allowed(c,t,remoteRequest)) {
+                if (component != null && component.matches(Regex("[A-Za-z0-9_.$/]+")) && allowed(c,request)) {
                     current.value = "Launching ${t.repository}"
                     val response = shizuku.execVerified("am start -W --user 0 -n '$component'",15000)
                     val launched = response.lineSequence().any { it.trim() == "Status: ok" }
@@ -270,7 +248,7 @@ internal object ExperimentalDeployments {
                     }
                 } else row.put("launch_result","deferred")
             }
-            checkResult(c,t,row.optString("status"))
+            revision.value++
         } catch (e: CancellationException) {
             row.put("status",if(installedOk) "installed_diagnostics_interrupted" else "interrupted_verify_installed_version")
             throw e
@@ -280,8 +258,7 @@ internal object ExperimentalDeployments {
             throw e
         } finally {
             row.put("finished_at_ms",System.currentTimeMillis())
-            record(c,row)
-            stage.deleteRecursively()
+            try { record(c,row) } finally { stage.deleteRecursively() }
         }
     }
 }

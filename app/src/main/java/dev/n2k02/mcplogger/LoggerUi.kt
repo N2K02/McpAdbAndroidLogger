@@ -162,7 +162,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                         Icons.Rounded.ReportProblem) { navigateTo(Page.LOCAL_ISSUES) }
                 }
                 N2K02SettingsGroup("App") {
-                    SettingsRow("Experimental deployments", "APK update history and automatic test deployment", Icons.Rounded.Download) { navigateTo(Page.DEPLOYMENTS) }
+                    SettingsRow("APK installations", "MCP installation permission and history", Icons.Rounded.Download) { navigateTo(Page.DEPLOYMENTS) }
                     N2K02SettingsDivider()
                     N2K02SettingsRow(title = "About & updates",
                         subtitle = "Stable and experimental APK updates", icon = Icons.Rounded.SystemUpdate,

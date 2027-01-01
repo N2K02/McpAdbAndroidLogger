@@ -931,7 +931,7 @@
     ]
   },
   {
-    "description": "Read local experimental deployment status and explicitly approved target packages",
+    "description": "Read global APK installation consent, queued requests and installation history",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -956,7 +956,7 @@
     ]
   },
   {
-    "description": "Queue an unattended verified APK update for a locally approved package and its selected stable, experimental, beta or alpha channel. Optionally supply its exact GitHub release APK URL; device verifies source, successful CI, digest and signer.",
+    "description": "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -966,17 +966,17 @@
         },
         "package_name": {
           "type": "string",
-          "description": "Exact locally approved installed app package"
+          "description": "Optional expected installed package name; APK identity is verified"
         },
         "apk_url": {
           "type": "string",
-          "description": "Optional exact GitHub release APK URL from the approved repository and channel"
+          "description": "Exact public GitHub release APK URL; any supported release channel"
         }
       },
       "type": "object",
       "required": [
         "device_id",
-        "package_name"
+        "apk_url"
       ]
     },
     "name": "queue_experimental_update",

@@ -6,7 +6,7 @@ internal enum class ReleaseChannel(val label: String) { EXPERIMENTAL("Experiment
 internal data class DeploymentTarget(val repository: String, val packageName: String, val channel: ReleaseChannel = ReleaseChannel.EXPERIMENTAL)
 internal data class DeploymentRelease(val tag: String, val version: Long, val url: String, val size: Long, val sha: String, val run: Long, val commit: String, val notes: String, val name: String, val channel: ReleaseChannel = ReleaseChannel.EXPERIMENTAL)
 
-/** Only locally approved N2K02 repositories and existing non-control-plane apps. */
+/** Exact GitHub release URLs and existing non-control-plane packages. */
 internal object DeploymentPolicy {
     const val MAX_BYTES = 512L * 1024 * 1024
     private val packagePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
@@ -39,6 +39,16 @@ internal object DeploymentPolicy {
         }
         return kind.takeIf { prerelease == (it != ReleaseChannel.STABLE) }
     }
+    data class DirectRelease(val repository: String, val tag: String, val channel: ReleaseChannel)
+    fun directRelease(url: String): DirectRelease? {
+        if (url.length > 1000) return null
+        val match = Regex("https://github\\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/releases/download/([A-Za-z0-9][A-Za-z0-9._-]{0,119})/([A-Za-z0-9_.-]+\\.apk)").matchEntire(url) ?: return null
+        val (owner, repo, tag) = match.destructured
+        val canonical = repository("$owner/$repo") ?: return null
+        if (fullRepository(canonical) != "$owner/$repo") return null
+        val channel = channelOf(tag,false) ?: channelOf(tag,true) ?: return null
+        return DirectRelease(canonical,tag,channel)
+    }
     fun urlTag(target: DeploymentTarget, url: String): String? {
         val prefix = "https://github.com/" + fullRepository(target.repository) + "/releases/download/"
         if (!url.startsWith(prefix) || url.length > 1000) return null
@@ -61,7 +71,7 @@ internal object DeploymentPolicy {
         return result
     }
 
-    fun release(target: DeploymentTarget, release: JSONObject, installed: Long): DeploymentRelease? {
+    fun release(target: DeploymentTarget, release: JSONObject, installed: Long, exactUrl: String? = null): DeploymentRelease? {
         if (release.optBoolean("draft") || !release.has("prerelease") || target.channel == ReleaseChannel.DISABLED) return null
         val tag = release.optString("tag_name")
         if (channelOf(tag, release.optBoolean("prerelease")) != target.channel) return null
@@ -72,7 +82,7 @@ internal object DeploymentPolicy {
         val commit = Regex("Built from `([a-fA-F0-9]{7,40})`").find(body)?.groupValues?.get(1)?.lowercase() ?: return null
         val assets = release.optJSONArray("assets") ?: return null
         val apks = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }.filter { it.optString("name").endsWith(".apk") }
-        val asset = apks.singleOrNull() ?: return null
+        val asset = (if (exactUrl == null) apks.singleOrNull() else apks.singleOrNull { it.optString("browser_download_url") == exactUrl }) ?: return null
         val name = asset.optString("name")
         if (!name.matches(Regex("[A-Za-z0-9_.-]+\\.apk")) || asset.optString("state") != "uploaded") return null
         val size = asset.optLong("size")

@@ -4,7 +4,7 @@ package dev.n2k02.mcplogger
 internal enum class Page(val title: String) {
     HOME("Home"), MCP_AUDITS("MCP audits"), LOGS("Android Logcat"),
     SETTINGS("Settings"), SHIZUKU("Connection"), BRIDGE("MCP connection"),
-    LOCAL_ISSUES("Local issues"), DEPLOYMENTS("Experimental deployments"), UPDATES("About & updates")
+    LOCAL_ISSUES("Local issues"), DEPLOYMENTS("APK installations"), UPDATES("About & updates")
 }
 
 /** Settings details retain their parent; Audits is an independent root page. */
