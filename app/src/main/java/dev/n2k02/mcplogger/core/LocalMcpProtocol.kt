@@ -176,7 +176,7 @@ internal object LocalMcpProtocol {
             "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
             "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
             "Read local experimental deployment status and explicitly approved target packages",
-            "Queue a verified green experimental APK update for an explicitly approved package on the selected phone; requires separate local deployment consent"
+            "Queue a verified APK update using the locally selected stable or experimental channel for an approved package; requires separate local deployment consent"
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->

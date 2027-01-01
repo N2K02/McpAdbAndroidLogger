@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.n2k02.mcplogger.core.ExperimentalDeployments
 import dev.n2k02.mcplogger.core.DeploymentPolicy
+import dev.n2k02.mcplogger.core.ReleaseChannel
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
@@ -44,7 +45,7 @@ internal fun DeploymentSettingsPage(modifier: Modifier = Modifier) {
                     Text(if(active) "Automatic checks enabled" else "Automatic checks disabled",style=MaterialTheme.typography.labelLarge)
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Automatic experimental updates")
+                            Text("Automatic APK updates")
                             Text("Only approved apps, while unlocked and the logger is running.",style=MaterialTheme.typography.bodySmall)
                         }
                         Switch(on,{ on=it; if(!it) { remote=false; ExperimentalDeployments.configure(c,ExperimentalDeployments.config(c),false,false) } })
@@ -67,9 +68,26 @@ internal fun DeploymentSettingsPage(modifier: Modifier = Modifier) {
             item { Text("Approved apps",style=MaterialTheme.typography.titleMedium) }
             items(approved,key={it.packageName}) { t ->
                 Card {
-                    Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Text(t.repository,style=MaterialTheme.typography.titleMedium);Text(t.packageName,style=MaterialTheme.typography.bodySmall) }
-                        TextButton(enabled=active,onClick={notice=ExperimentalDeployments.queue(c,t.packageName,false).optString("status")}) { Text("Check now") }
+                    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(t.repository,style=MaterialTheme.typography.titleMedium)
+                        Text(t.packageName,style=MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            var open by remember { mutableStateOf(false) }
+                            Box(Modifier.weight(1f)) {
+                                OutlinedButton(onClick={open=true}) { Text(t.channel.label);Icon(Icons.Rounded.ExpandMore,null) }
+                                DropdownMenu(open,{open=false}) {
+                                    ReleaseChannel.entries.forEach { channel ->
+                                        DropdownMenuItem(text={Text(channel.label)},onClick={open=false;ExperimentalDeployments.setChannel(c,t,channel)})
+                                    }
+                                }
+                            }
+                            TextButton(enabled=active && t.channel != ReleaseChannel.DISABLED,onClick={notice=ExperimentalDeployments.queue(c,t.packageName,false).optString("status")}) { Text("Check now") }
+                        }
+                        Text(when(t.channel) {
+                            ReleaseChannel.EXPERIMENTAL -> "Verified experimental releases"
+                            ReleaseChannel.STABLE -> "Verified stable releases; no downgrade"
+                            ReleaseChannel.DISABLED -> "Manual installation only"
+                        },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -111,7 +129,7 @@ private fun DeploymentHistoryCard(entry: JSONObject) {
             val time=if(installed>0) installed else entry.optLong("started_at_ms")
             Text((if(installed>0) "Installed: " else "Attempted: ")+DateFormat.getDateTimeInstance().format(Date(time)),style=MaterialTheme.typography.bodySmall)
             Text(entry.optString("apk"),style=MaterialTheme.typography.bodySmall)
-            Text("CI run #${entry.optLong("run_number")} · ${entry.optString("built_commit")}",style=MaterialTheme.typography.bodySmall)
+            Text("${entry.optString("channel","Experimental")} · CI run #${entry.optLong("run_number")} · ${entry.optString("built_commit")}",style=MaterialTheme.typography.bodySmall)
             if(entry.has("launch_result"))Text("Launch: ${entry.optString("launch_result").replace('_',' ')}",style=MaterialTheme.typography.bodySmall)
             HorizontalDivider()
             TextButton(onClick={release=!release},modifier=Modifier.fillMaxWidth()) {

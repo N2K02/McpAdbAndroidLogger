@@ -956,7 +956,7 @@
     ]
   },
   {
-    "description": "Queue a verified green experimental APK update for an explicitly approved package on the selected phone; requires separate local deployment consent",
+    "description": "Queue a verified APK update using the locally selected stable or experimental channel for an approved package; requires separate local deployment consent",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

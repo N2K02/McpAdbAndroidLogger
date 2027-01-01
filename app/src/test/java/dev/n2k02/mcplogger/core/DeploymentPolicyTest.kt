@@ -44,6 +44,20 @@ class DeploymentPolicyTest {
         assertFalse(DeploymentPolicy.green(valid,run().put("run_number",99),head,commit()))
         assertFalse(DeploymentPolicy.green(valid,run(),head,commit().put("parents",JSONArray())))
     }
+    @Test fun stableRequiresExactMainBuildAndNeverDowngrades() {
+        val stableTarget=target.copy(channel=ReleaseChannel.STABLE)
+        val stable=release().put("prerelease",false).put("tag_name","v1.0")
+        stable.getJSONArray("assets").getJSONObject(0).put("browser_download_url","https://github.com/N2K02/AIDX/releases/download/v1.0/AIDX.apk")
+        assertNull(DeploymentPolicy.release(target,stable,1))
+        assertNull(DeploymentPolicy.release(stableTarget,release(),1))
+        assertNull(DeploymentPolicy.release(stableTarget.copy(channel=ReleaseChannel.DISABLED),stable,1))
+        assertNull(DeploymentPolicy.release(stableTarget,stable,100098))
+        val valid=DeploymentPolicy.release(stableTarget,stable,1)!!
+        val job=run().put("event","push").put("head_branch","main").put("head_sha",built)
+        assertTrue(DeploymentPolicy.green(valid,job,built,commit()))
+        assertFalse(DeploymentPolicy.green(valid,job.put("head_branch","experimental"),built,commit()))
+        assertFalse(DeploymentPolicy.green(valid,job.put("head_branch","main").put("conclusion","failure"),built,commit()))
+    }
     @Test fun remoteQueueCannotSupplyUrlOrSelectAnotherDevice() {
         var calls=0
         fun call(args:JSONObject):JSONObject=LocalMcpProtocol.execute(JSONObject().put("jsonrpc","2.0").put("id",1)
