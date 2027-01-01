@@ -1,11 +1,9 @@
 package dev.n2k02.mcplogger
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -97,21 +95,24 @@ internal fun LocalIssuesHomeCard(onClick:()->Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
     val app=LocalContext.current.applicationContext
     val archive=remember(app){IncidentArchiveDevice.store(app)}
     val preferences by IncidentArchiveDevice.changes.collectAsStateWithLifecycle()
     val revision by archive.updates.collectAsStateWithLifecycle()
+    val scanRevision by IncidentArchiveDevice.scanUpdates.collectAsStateWithLifecycle()
     val serviceActive by MonitorState.foregroundServiceActive.collectAsStateWithLifecycle()
     var refresh by rememberSaveable { mutableIntStateOf(0) }
+    var controlsExpanded by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf(IssueFilter.ALL) }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     val result=rememberIssueOverview(archive,refresh)
     val overview=result.value
     val automatic=remember(preferences){IncidentArchiveDevice.periodic(app)}
     val enabled=remember(preferences){IncidentArchiveDevice.enabled(app)}
-    val lastScan=remember(revision,refresh,preferences){IncidentArchiveDevice.lastScan(app) as? Long}
+    val lastScan=remember(scanRevision,refresh,preferences){IncidentArchiveDevice.lastScan(app) as? Long}
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     // Only refresh the displayed countdown while this page is visible. No shell or network.
     val now by produceState(System.currentTimeMillis(),lifecycle) {
@@ -154,26 +155,37 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                     }
                     Text(lastScan?.let{"Last crash check: "+timeLabel(it)}?:"No successful automatic crash check recorded",
                         style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    HorizontalDivider()
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Column(Modifier.weight(1f)){
-                            Text("Save private incident reports",style=MaterialTheme.typography.bodyMedium)
-                            Text("Structured evidence only",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked=enabled,onCheckedChange={IncidentArchiveDevice.setEnabled(app,it)})
+                    TextButton(onClick={controlsExpanded=!controlsExpanded},
+                        modifier=Modifier.align(Alignment.End)){
+                        Icon(Icons.Rounded.Settings,null,Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Monitoring controls")
+                        Icon(if(controlsExpanded)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null)
                     }
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Column(Modifier.weight(1f)){
-                            Text("Automatic local checks",style=MaterialTheme.typography.bodyMedium)
-                            Text("Crash, ANR and severe thermal events",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    AnimatedVisibility(controlsExpanded){
+                        Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                            HorizontalDivider()
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f)){
+                                    Text("Save private incident reports",style=MaterialTheme.typography.bodyMedium)
+                                    Text("Structured evidence only",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked=enabled,onCheckedChange={IncidentArchiveDevice.setEnabled(app,it)})
+                            }
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f)){
+                                    Text("Automatic local checks",style=MaterialTheme.typography.bodyMedium)
+                                    Text("Crash, ANR and severe thermal events",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked=automatic,enabled=enabled,onCheckedChange={IncidentArchiveDevice.setPeriodic(app,it)})
+                            }
                         }
-                        Switch(checked=automatic,enabled=enabled,onCheckedChange={IncidentArchiveDevice.setPeriodic(app,it)})
                     }
                 }
             }
         }
         item(key="filters") {
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 IssueFilter.entries.forEach{f->
                     FilterChip(selected=filter==f,onClick={filter=f;expanded=null},label={Text(f.title)})
                 }
@@ -241,7 +253,7 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
                 }
                 Column(Modifier.weight(1f)){
                     Text(row.issueTitle(),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                    Text(if(row.isNull("package_name"))"App attribution unavailable" else row.optString("package_name"),
+                    Text(if(row.optString("source")=="opt_in_local_thermal")"Device thermal event" else if(row.isNull("package_name"))"App attribution unavailable" else row.optString("package_name"),
                         style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis,
                         color=colors.onSurfaceVariant)
                 }

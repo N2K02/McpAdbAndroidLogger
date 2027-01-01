@@ -18,6 +18,8 @@ internal object IncidentArchiveDevice {
     private var instance:IncidentArchive?=null
     private val revision=MutableStateFlow(0L)
     val changes=revision.asStateFlow()
+    private val scanRevision=MutableStateFlow(0L)
+    val scanUpdates=scanRevision.asStateFlow()
     private fun prefs(c:Context)=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
     fun enabled(c:Context)=prefs(c).getBoolean(ENABLED,false)
     fun periodic(c:Context)=enabled(c)&&prefs(c).getBoolean(PERIODIC,false)
@@ -82,7 +84,10 @@ internal object IncidentArchiveDevice {
             if(!enabled(c)||(automatic&&!automaticAllowed(c)))return@synchronized 0
             val added=if(reports.isNotEmpty())store(c).append(reports) else 0
             if(added>0)android.util.Log.i("LoggerIncident","Structured incident capture: candidates=${reports.size}, stored=$added")
-            if(automatic)prefs(c).edit().putLong("heartbeat_cursor_ms",now).apply()
+            if(automatic){
+                prefs(c).edit().putLong("heartbeat_cursor_ms",now).apply()
+                scanRevision.value++
+            }
             added
         }
     }

@@ -242,14 +242,19 @@ try:
     tap("Settings")
     tap("Local issues")
     until("issue archive overview is visible","Incident overview",15)
+    for _ in range(5):
+        if ui.find("Pending deletion") is not None: break
+        ui.scroll()
     tap("Pending deletion")
     for _ in range(5):
         if ui.find("Marked for deletion") is not None: break
         ui.scroll()
     until("acknowledged incident is marked for deletion in the actual UI","Marked for deletion",15)
     tap("App crash")
-    until("expanded local report shows review timeline","Review timeline",15)
-    assert "AI received:" in " | ".join(labels()),"AI delivery time not shown in incident detail"
+    for _ in range(5):
+        if any("AI received:" in label for label in labels()): break
+        ui.scroll()
+    until("expanded local report shows AI delivery time","AI received:",15)
     ui.adb("shell","input","keyevent","KEYCODE_BACK")
     print("PASS: signed authenticated incident full-read receipt, idempotent review, 72h grace and retained evidence")
     # The triage endpoint deliberately reads the crash/history buffers, not
