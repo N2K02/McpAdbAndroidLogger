@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" type="baseline">
+    <!-- Exact pinned updater library uses a runtime permission check before notify.
+         This host never configures automatic installation and deliberately excludes
+         POST_NOTIFICATIONS. All other lint findings remain active. Remove when the
+         shared notification guard is recognized by lint. -->
+    <issue
+        id="NotificationPermission"
+        message="When targeting Android 13 or higher, posting a permission requires holding the POST_NOTIFICATIONS permission (usage from dev.n2k02.updater.AutoUpdateNotification)">
+        <location file="src/main/AndroidManifest.xml"/>
+    </issue>
+</issues>

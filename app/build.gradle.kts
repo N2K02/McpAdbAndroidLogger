@@ -13,6 +13,9 @@ val versionNumber = (findProperty("appVersionCode") as String?)?.toIntOrNull()
     ?: appVersion.split(".").let { it[0].toInt() * 10 + it[1].toInt() }
 val rustJniDir = layout.buildDirectory.dir("generated/rustLogJniLibs")
 android {
+    // Only the exact, external automatic-updater notification lint finding.
+    // This host remains manual-only; its manifest intentionally removes POST_NOTIFICATIONS.
+    lint { baseline = file("lint-baseline.xml") }
     ndkVersion = "28.2.13676358"
     // AGP 9.5 sourceSets requires a concrete directory; merge tasks depend
     // explicitly on the native generator below.
