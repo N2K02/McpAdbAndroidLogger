@@ -73,6 +73,36 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn("testDebugUnitTest", verify)
         self.assertIn("assembleDebug", verify)
 
+    def test_curated_release_notes_are_plain_bounded_and_used_in_both_channels(self):
+        from release_notes import validated_notes, VERIFICATION_ONLY
+        actual = (ROOT / "RELEASE_NOTES.md").read_bytes()
+        experimental = validated_notes(actual, "experimental")
+        stable = validated_notes(actual, "stable")
+        self.assertTrue(3 <= len(experimental.splitlines()) <= 8)
+        self.assertTrue(3 <= len(stable.splitlines()) <= 8)
+        self.assertNotEqual(experimental, stable)
+        self.assertNotIn("Delete a single saved local issue", experimental)
+        workflow = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("### What's new", workflow)
+        self.assertIn("python3 .github/scripts/release_notes.py experimental", workflow)
+        self.assertIn("python3 .github/scripts/release_notes.py stable", workflow)
+        self.assertNotIn("git log -20", workflow)
+        self.assertIn('echo "Version code: $VERSION_CODE"', workflow)
+        self.assertIn('gh release create "$tag"', workflow)
+        self.assertIn('--notes-file release-notes.md', workflow)
+        valid = b"## Experimental\n- Added: sample one\n- Improved: sample two\n- Fixed: sample three\n"
+        for bad in (
+                b"", valid, valid+b"## Stable\n- Commit: internal details\n"*3,
+                valid+b"## Stable\n- Added: hidden <code>\n- Fixed: another\n- Changed: a third",
+                valid+b"## Stable\n- Added: https://example.invalid\n- Fixed: another\n- Changed: a third",
+                valid+b"## Stable\n- Added: "+b"x"*400+b"\n- Fixed: another\n- Changed: a third",
+                valid+b"## Stable\n- Added: repeated bullet\n"*3,
+                valid+b"## Stable\n- Added: commit 1234567890abcdef\n- Fixed: another\n- Changed: a third",
+                b"x"*4097):
+            with self.assertRaises(ValueError):
+                validated_notes(bad, "experimental")
+        self.assertEqual(validated_notes(valid+b"## Stable\n"+VERIFICATION_ONLY.encode(), "stable"),VERIFICATION_ONLY)
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]

@@ -46,6 +46,25 @@ internal object NativeLogRows {
         return try { crashTriageNative(keys,times,limit) } catch (_:LinkageError){ null }
     }
 
+    @JvmStatic private external fun incidentContextNative(keys:IntArray,times:LongArray):IntArray?
+    internal fun incidentContext(keys:IntArray,times:LongArray):IntArray? {
+        if(times.size>2000||keys.size!=times.size*2||!available)return null
+        return try { incidentContextNative(keys,times) } catch (_:LinkageError){null}
+    }
+    internal val incidentContextConfirmed=java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @JvmStatic private external fun batteryAggregateNative(text:String,strict:Int):LongArray?
+    internal fun batteryAggregate(text:String,strict:Boolean):LongArray? {
+        if(text.length>524_288||(strict&&text.length>65_536)||!available)return null
+        return try { batteryAggregateNative(text,if(strict)1 else 0) } catch (_:LinkageError){null}
+    }
+
+    @JvmStatic private external fun pressureReduceNative(rows:LongArray):LongArray?
+    internal fun pressureReduce(rows:LongArray):LongArray? {
+        if(rows.size>400||rows.size%4!=0||!available)return null
+        return try { pressureReduceNative(rows) } catch (_:LinkageError){null}
+    }
+
     @JvmStatic private external fun learnNoiseNative(rows:IntArray,shapes:IntArray,today:Int):IntArray?
 
     internal val noiseConfirmed = java.util.concurrent.atomic.AtomicBoolean(false)

@@ -80,6 +80,8 @@ internal object IncidentArchiveDevice {
         val latestWindow=if(automatic&&previous in 1..now)
             (previous-120_000L).coerceAtLeast(0) else 0L
         val reports=IncidentEvidence.collect(rows,uids,now,source)
+        if(NativeLogRows.incidentContextConfirmed.getAndSet(false))
+            android.util.Log.i("LoggerRust","Native incident context batch active")
         return synchronized(this) {
             if(!enabled(c)||(automatic&&!automaticAllowed(c)))return@synchronized 0
             val added=if(reports.isNotEmpty())store(c).append(reports,latestWindow) else 0

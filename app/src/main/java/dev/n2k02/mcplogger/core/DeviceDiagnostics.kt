@@ -232,7 +232,12 @@ internal object DeviceDiagnostics {
     }
 
     /** Parses only known, numerical checkin fields; never echoes raw wake-lock tags. */
-    internal fun parseCheckin(text: String): BatteryStats {
+    internal fun parseCheckin(text: String, preferNative: Boolean = true): BatteryStats {
+        // Project only awl/bt records into the bounded numeric parser. All
+        // package mappings, text validation, wl tag fallback, power estimates
+        // and unrelated fields retain their established Kotlin semantics.
+        val aggregate = if(preferNative && text.length <= BatteryAggregate.MAX_UNITS &&
+            NativeLogRows.available) StringBuilder() else null
         val packages = mutableMapOf<Int, String>()
         val locks = mutableMapOf<Int, Long>()
         val aggregatedLocks = mutableMapOf<Int, Long>()
@@ -244,7 +249,13 @@ internal object DeviceDiagnostics {
         var batteryRealtime: Long? = null
         var clock: Long? = null
         for (line in text.lineSequence()) {
-            val p = line.trim().split(',', limit = 32)
+            val row=line.trim()
+            if(aggregate!=null&&BatteryAggregate.isAggregate(row)){
+                aggregate.append(row).append('\n')
+                if(aggregate.length>BatteryAggregate.MAX_UNITS)return parseCheckin(text,false)
+                continue
+            }
+            val p = row.split(',', limit = 32)
             if (p.size < 5 || p[0].toIntOrNull() == null) continue
             val uid = p[1].toIntOrNull() ?: continue
             when (p[3]) {
@@ -304,6 +315,15 @@ internal object DeviceDiagnostics {
                     screenOff = p[10].toLongOrNull()?.takeIf { it >= 0 }
                 }
             }
+        }
+        if(aggregate!=null&&aggregate.isNotEmpty()){
+            val parsed=BatteryAggregate.parse(aggregate.toString(),false)
+                ?:return parseCheckin(text,false) // complete original scan, never partial
+            aggregatedLocks.putAll(parsed.partial)
+            batteryRealtime=parsed.battery
+            clock=parsed.epoch
+            screenOff=parsed.off
+            runCatching { android.util.Log.i("LoggerRust","Native battery aggregate parser active") }
         }
         // Prefer aggregated counters when present; tag-level sums are only a
         // fallback and must not be added to the aggregated value.

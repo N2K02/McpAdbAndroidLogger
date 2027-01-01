@@ -124,7 +124,11 @@ jobs:
             echo "Version code: $VERSION_CODE"
             echo
             echo "### What's new"
-            git log -20 --no-merges --pretty='- %s'
+            if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+              python3 .github/scripts/release_notes.py experimental
+            else
+              python3 .github/scripts/release_notes.py stable
+            fi
             echo
             echo "### Install"
             echo "Install the signed APK from this release. Android will verify its signer."

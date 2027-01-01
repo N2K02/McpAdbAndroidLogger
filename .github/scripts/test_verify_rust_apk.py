@@ -45,7 +45,7 @@ class VerifyNativeApk(unittest.TestCase):
             with zipfile.ZipFile(candidate, "w", compression=zipfile.ZIP_DEFLATED) as z:
                 z.writestr("lib/arm64-v8a/libexisting.so", b"existing")
                 for abi, (machine, elf_class) in verify.ABIS.items():
-                    z.writestr(f"lib/{abi}/libn2k02_log_parser.so", elf(machine=machine, elf_class=elf_class))
+                    z.writestr(f"lib/{abi}/libn2k02_log_parser.so", elf(machine=machine, elf_class=elf_class) + b"\0".join(verify.PARSER_EXPORTS))
                     updater = elf(machine=machine, elf_class=elf_class) + verify.UPDATER_SYMBOL
                     z.writestr(f"lib/{abi}/libn2k02_updater_metadata.so", updater)
                     digests[abi] = hashlib.sha256(updater).hexdigest()
@@ -55,7 +55,7 @@ class VerifyNativeApk(unittest.TestCase):
             # Production hashes must reject even correctly aligned synthetic binaries.
             with self.assertRaises(AssertionError):
                 verify.measure(candidate, baseline)
-            self.assertEqual(measured["rust_payload_uncompressed_bytes"], 512)
+            self.assertEqual(measured["rust_payload_uncompressed_bytes"], 4 * (128 + len(b"\0".join(verify.PARSER_EXPORTS))))
             self.assertGreater(measured["rust_payload_compressed_bytes"], 0)
             self.assertEqual(measured["baseline"]["all_native_uncompressed_bytes"], len(b"existing"))
             self.assertEqual(measured["apk_delta_bytes"], candidate.stat().st_size - baseline.stat().st_size)

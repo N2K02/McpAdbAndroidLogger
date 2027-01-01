@@ -44,38 +44,72 @@ internal object PressureDiagnostics {
         else -> "unavailable"
     }
 
-    private data class Point(val ts:Long,val total:Double)
+    private data class Point(val kind:Int,val track:Long,val ts:Long,val total:Double)
+    private data class Reduced(val kind:Int,val count:Int,val duration:Long,val delta:Double,val last:Double)
+    private val orderedNames=names.keys.toList()
     /** Whitelist exact PSI tracks and reject mixed tracks, resets, insufficient samples,
-     * or impossible rates. Perfetto stores total_ns, never avg10/60/300. */
-    internal fun parseTrace(raw:String):JSONObject {
-        val grouped=linkedMapOf<String,MutableMap<Long,MutableList<Point>>>()
+     * or impossible rates. Perfetto stores total_ns, never avg10/60/300.
+     * Only the numeric, already allowlisted samples are sent to Rust. */
+    internal fun parseTrace(raw:String,preferNative:Boolean=true):JSONObject {
+        val points=ArrayList<Point>()
         for(line in raw.lineSequence().take(100)){
             val f=line.trim().replace("\"","").split(',')
             if(f.size!=4||f[0] !in names)continue
             val id=f[1].trim().toLongOrNull()?.takeIf{it>=0}?:continue
             val ts=f[2].trim().toLongOrNull()?.takeIf{it>=0}?:continue
             val value=f[3].trim().toDoubleOrNull()?.takeIf{it.isFinite()&&it>=0&&it<=9.0e18}?:continue
-            grouped.getOrPut(f[0]){linkedMapOf()}.getOrPut(id){mutableListOf()}.add(Point(ts,value))
+            points+=Point(orderedNames.indexOf(f[0]),id,ts,value)
         }
+        val reduced=if(preferNative&&points.size>=2&&NativeLogRows.available){
+            val batch=LongArray(points.size*4)
+            points.forEachIndexed{i,p->
+                batch[i*4]=p.kind.toLong();batch[i*4+1]=p.track;batch[i*4+2]=p.ts;batch[i*4+3]=p.total.toBits()
+            }
+            val native=NativeLogRows.pressureReduce(batch)?.let{decodeReduction(it,points.size)}
+            if(native!=null)runCatching{android.util.Log.i("LoggerRust","Native PSI window reduction active")}
+            native?:managedReduction(points)
+        }else managedReduction(points)
         val result=JSONObject()
-        for((name,tracks) in grouped){
+        for(row in reduced){
+            val (resource,kind)=names.getValue(orderedNames[row.kind])
+            val rows=result.optJSONObject(resource)?:JSONObject().also{result.put(resource,it)}
+            rows.put(kind,JSONObject().put("source","perfetto_sys_stats")
+                .put("sample_count",row.count).put("sample_window_ms",row.duration/1e6)
+                .put("window_stall_percent",row.delta*100.0/row.duration)
+                .put("window_stall_microseconds",row.delta/1000.0)
+                .put("total_stall_microseconds",row.last/1000.0))
+        }
+        return result
+    }
+    private fun decodeReduction(raw:LongArray,total:Int):List<Reduced>? {
+        if(raw.size%5!=0||raw.size>30)return null
+        val seen=mutableSetOf<Int>()
+        val result=ArrayList<Reduced>(raw.size/5)
+        for(i in raw.indices step 5){
+            val k=raw[i];val count=raw[i+1];val duration=raw[i+2]
+            val delta=Double.fromBits(raw[i+3]);val last=Double.fromBits(raw[i+4])
+            if(k !in 0..5||k==3L||!seen.add(k.toInt())||count !in 2..total.toLong()||
+                duration !in 250_000_000L..7_000_000_000L||!delta.isFinite()||delta<0||
+                delta>duration.toDouble()||!last.isFinite()||last<delta||last>9.0e18)return null
+            result+=Reduced(k.toInt(),count.toInt(),duration,delta,last)
+        }
+        return result
+    }
+    private fun managedReduction(points:List<Point>):List<Reduced>{
+        val grouped=linkedMapOf<Int,MutableMap<Long,MutableList<Point>>>()
+        for(p in points)grouped.getOrPut(p.kind){linkedMapOf()}.getOrPut(p.track){mutableListOf()}.add(p)
+        val reduced=ArrayList<Reduced>()
+        for((kind,tracks) in grouped){
             val samples=tracks.values.singleOrNull()?.sortedBy{it.ts}?:continue
             if(samples.size<2||samples.zipWithNext().any{(a,b)->b.ts<=a.ts||b.total<a.total})continue
             val first=samples.first();val last=samples.last()
             val duration=last.ts-first.ts
             val delta=last.total-first.total
             if(duration !in 250_000_000L..7_000_000_000L||delta>duration.toDouble())continue
-            val (resource,kind)=names.getValue(name)
-            // System-wide CPU full is undefined (Linux exports zero for compatibility).
-            if(resource=="cpu"&&kind=="full")continue
-            val rows=result.optJSONObject(resource)?:JSONObject().also{result.put(resource,it)}
-            rows.put(kind,JSONObject().put("source","perfetto_sys_stats")
-                .put("sample_count",samples.size).put("sample_window_ms",duration/1e6)
-                .put("window_stall_percent",delta*100.0/duration)
-                .put("window_stall_microseconds",delta/1000.0)
-                .put("total_stall_microseconds",last.total/1000.0))
+            if(kind==3)continue // system-wide CPU full is undefined
+            reduced+=Reduced(kind,samples.size,duration,delta,last.total)
         }
-        return result
+        return reduced
     }
 
     internal fun merge(direct:JSONObject,traced:JSONObject):JSONObject {

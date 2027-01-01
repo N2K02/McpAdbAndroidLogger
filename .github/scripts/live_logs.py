@@ -224,6 +224,16 @@ try:
         print("Archive diagnostics:",ui.adb("logcat","-d","-s","LoggerIncident:I","*:S")[-2000:])
         raise AssertionError("No retained signed-app incident report")
     item=next(r for r in lst["reports"] if r["kind"]=="java_crash" and r["signature"]=="java.lang.IllegalStateException")
+    # A separate synthetic burst exercises the bounded node correlation of
+    # the actual signed archive path, without changing the smart-summary fixture.
+    ui.adb("shell","for i in $(seq 1 300); do log -p e -t LiveContext synthetic row $i; done; "
+           "for i in $(seq 1 16); do log -p e -t libc Fatal signal 6 synthetic marker $i; done")
+    call("get_live_logs",{"device_id":device,"limit":10})
+    assert "Native incident context batch active" in ui.adb("logcat","-d","-s","LoggerRust:I","*:S"),"Signed incident capture did not run native context indexing"
+    battery=call("get_battery_diagnostics",{"device_id":device})
+    assert "on_battery_ms_since_charge" in battery,"Missing signed battery diagnostic result"
+    assert "Native battery aggregate parser active" in ui.adb("logcat","-d","-s","LoggerRust:I","*:S"),"Signed battery diagnostic did not run native aggregation"
+    print("PASS: signed native incident context and battery aggregation, preserving diagnostic schema")
     args={"device_id":device,"report_id":item["id"]}
     read=call("read_incident_report",args)
     assert read["evidence"]["signature"]=="java.lang.IllegalStateException"

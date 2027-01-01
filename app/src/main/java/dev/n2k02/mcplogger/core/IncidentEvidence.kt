@@ -47,25 +47,37 @@ internal object IncidentEvidence {
     internal fun digest(value:String):String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
 
+    private val pidPattern=Regex("[0-9]{1,9}")
+    private fun markerKind(e:LogEvent):String? = when(e.tag){
+        "AndroidRuntime" -> if(e.message.startsWith("FATAL EXCEPTION"))"java_crash" else null
+        "libc" -> if(signal.containsMatchIn(e.message.take(500)))"native_crash" else null
+        "ActivityManager" -> if(anr.containsMatchIn(e.message.take(500)))"anr" else null
+        "am_anr" -> if(anrEvent.containsMatchIn(e.message.take(500)))"anr" else null
+        else -> null
+    }
+
     fun collect(events:List<LogEvent>,uids:Map<String,String>,now:Long,source:String,
-        maxMarkers:Int=MAX_MARKERS,maxAge:Long=MAX_EVENT_AGE):List<JSONObject>{
+        maxMarkers:Int=MAX_MARKERS,maxAge:Long=MAX_EVENT_AGE,preferNative:Boolean=true):List<JSONObject>{
         if(now<0)return emptyList()
         val rows=events.takeLast(MAX_ROWS).filter{ it.epochMillis in (now-maxAge).coerceAtLeast(0)..now }
             .sortedBy{it.epochMillis}
+        // Small/sparse incidents keep the original inexpensive scan. For
+        // substantial multi-marker batches, classify once and index all correlation windows.
+        val markers=if(preferNative&&rows.size>=256&&NativeLogRows.available)
+            Array(rows.size){markerKind(rows[it])} else null
+        val plan=markers?.takeIf{it.count{kind->kind!=null}>=12}
+            ?.let{IncidentContextPlan.build(rows,it)}
         val found=ArrayList<JSONObject>()
         for(i in rows.indices.reversed()){
             if(found.size>=maxMarkers.coerceIn(1,200))break
             val e=rows[i]
+            val kind=(if(markers!=null)markers[i] else markerKind(e))?:continue
             val msg=e.message.take(500)
-            val kind=when{
-                e.tag=="AndroidRuntime"&&msg.startsWith("FATAL EXCEPTION") -> "java_crash"
-                e.tag=="libc"&&signal.containsMatchIn(msg) -> "native_crash"
-                e.tag=="ActivityManager"&&anr.containsMatchIn(msg) || e.tag=="am_anr"&&anrEvent.containsMatchIn(msg) -> "anr"
-                else->continue
-            }
             val identity=uidIdentity(e.uid)?:continue
-            if(!e.pid.matches(Regex("[0-9]{1,9}")))continue
-            val context=rows.subList(i,minOf(i+192,rows.size)).asSequence()
+            if(!pidPattern.matches(e.pid))continue
+            val nativeContext=plan?.context(i)
+            if(nativeContext!=null)NativeLogRows.incidentContextConfirmed.set(true)
+            val context=nativeContext?:rows.subList(i,minOf(i+192,rows.size)).asSequence()
                 .takeWhile{it.epochMillis-e.epochMillis<=2_000}
                 .drop(1).filter{it.pid==e.pid&&uidIdentity(it.uid)==identity}.takeWhile{
                     !(it.tag=="AndroidRuntime"&&it.message.startsWith("FATAL EXCEPTION"))

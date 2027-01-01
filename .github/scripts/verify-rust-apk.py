@@ -16,6 +16,9 @@ UPDATER_DIGESTS = {
     "x86": "73b02df7bd38bba3ec66773dfe1bf019cfdd9d5002276060df4fabb7dce6f00a",
     "x86_64": "ace52fbd385332fba2ad0014321e02635ac820d97ac846a5151f3c69e1c82ce4",
 }
+PARSER_EXPORTS = tuple(b"Java_dev_n2k02_mcplogger_core_NativeLogRows_" + name for name in (
+    b"incidentContextNative", b"batteryAggregateNative", b"pressureReduceNative"))
+
 UPDATER_SYMBOL = b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan"
 
 
@@ -81,7 +84,9 @@ def measure(apk, baseline=None):
             name = f"lib/{abi}/libn2k02_log_parser.so"
             assert z.namelist().count(name) == 1, f"missing/duplicate {name}"
             info = z.getinfo(name)
-            aligns = verify_elf(z.read(info), machine, elf_class)
+            data = z.read(info)
+            assert all(symbol in data for symbol in PARSER_EXPORTS), f"{abi}: missing diagnostic JNI export"
+            aligns = verify_elf(data, machine, elf_class)
             libs[abi] = {"bytes": info.file_size, "apk_compressed_bytes": info.compress_size, "pt_load_alignments": aligns}
         result = {"apk_bytes": apk.stat().st_size, "rust_libraries": libs,
                   "updater_libraries": verify_updater(z, UPDATER_DIGESTS), **total_native_bytes(z),

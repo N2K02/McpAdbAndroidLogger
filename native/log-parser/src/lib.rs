@@ -340,3 +340,9 @@ fn incident_due(mark_wall:i64,mark_elapsed:i64,mark_boot:i64,wall:i64,elapsed:i6
 }
 mod triage;
 mod health;
+
+mod correlation;
+
+mod battery;
+
+mod pressure;
