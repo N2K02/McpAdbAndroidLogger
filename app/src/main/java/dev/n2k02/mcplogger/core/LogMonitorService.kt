@@ -668,7 +668,7 @@ class LogMonitorService : Service() {
             .setContentTitle("MCP ADB Logger")
             .setContentText("Local service active")
             .setContentIntent(open)
-            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).build()
+            .setOngoing(true).setOnlyAlertOnce(true).build()
         startForeground(2026, notification)
         foreground = true
         MonitorState.foregroundServiceActive.value = true
