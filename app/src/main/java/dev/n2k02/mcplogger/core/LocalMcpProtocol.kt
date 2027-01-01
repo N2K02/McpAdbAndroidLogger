@@ -283,6 +283,7 @@ internal object LocalMcpProtocol {
                 .put("buffered_logs", MonitorState.logs.value.size)
                 .put("manual_buffered_logs", MonitorState.logs.value.size)
                 .put("mcp_catalog_revision", CATALOG_REVISION)
+                .put("pressure_diagnostics_revision","perfetto-psi-1")
                 .put("mcp_tool_count", names.size)
                 .put("mcp_tool_names", JSONArray(names))
                 .put("logcat_snapshot_max_lines", 2000)
@@ -394,6 +395,7 @@ internal object LocalMcpProtocol {
                         }
                     })
                     .put("cpu", cpu).put("memory", memory).put("battery", battery)
+                    .put("lmkd_evidence",PressureDiagnostics.lmkEvidence(events))
             }
             "get_live_logs", "search_logs", "get_crashes", "get_anrs" -> {
                 val after = args.optLong("after_cursor", 0).coerceAtLeast(0)

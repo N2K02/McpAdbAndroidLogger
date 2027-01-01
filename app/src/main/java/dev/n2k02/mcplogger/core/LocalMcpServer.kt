@@ -349,7 +349,7 @@ object LocalMcpServer {
                             kotlinx.coroutines.runBlocking {
                                 // Captures are bounded to 10 seconds; the trace parser
                                 // may need more time after capture to process its output.
-                                val budgetMs = if (name == "get_surfaceflinger_perfetto") 60_000L else 20_000L
+                                val budgetMs = if (name in setOf("get_surfaceflinger_perfetto","get_memory_pressure")) 60_000L else 20_000L
                                 kotlinx.coroutines.withTimeout(budgetMs) {
                                     val pkg = arguments.optString("package_name")
                             val budget = arguments.optDouble("frame_budget_ms", 16.67)
@@ -368,7 +368,7 @@ object LocalMcpServer {
                                 "get_decoder_surface_profile" -> DecoderSurfaceDiagnostics.capture(pkg)
                                 "get_adb_transport_profile" -> ShizukuTransportDiagnostics.profile()
                                 "get_battery_diagnostics" -> DeviceDiagnostics.battery()
-                                "get_memory_pressure" -> DeviceDiagnostics.memory()
+                                "get_memory_pressure" -> DeviceDiagnostics.memory(context.applicationInfo.nativeLibraryDir,allowPerfetto=true)
                                 "get_wakelock_usage" -> DeviceDiagnostics.wakelocks(arguments.optInt("limit", 20))
                                 "get_screen_off_baseline" -> DeviceDiagnostics.beginScreenOff()
                                 "get_screen_off_report" -> DeviceDiagnostics.reportScreenOff(arguments.optInt("limit", 20))
@@ -486,14 +486,14 @@ object LocalMcpServer {
             val begin=System.currentTimeMillis()
             val metrics=kotlinx.coroutines.runBlocking {
                 val result=linkedMapOf<String,JSONObject>()
-                kotlinx.coroutines.withTimeout(45_000L){
+                kotlinx.coroutines.withTimeout(75_000L){
                     suspend fun add(name:String,block:suspend()->JSONObject){
-                        try { result[name]=kotlinx.coroutines.withTimeoutOrNull(7_500L){block()}?:JSONObject().put("status","unavailable") }
+                        try { result[name]=kotlinx.coroutines.withTimeoutOrNull(if(name=="get_memory_pressure")40_000L else 7_500L){block()}?:JSONObject().put("status","unavailable") }
                         catch(e:kotlinx.coroutines.CancellationException){throw e}
                         catch(_:Exception){result[name]=JSONObject().put("status","unavailable")}
                     }
                     add("get_cpu_usage"){PerformanceDiagnostics.cpu(pkg,20)}
-                    add("get_memory_pressure"){DeviceDiagnostics.memory()}
+                    add("get_memory_pressure"){DeviceDiagnostics.memory(context.applicationInfo.nativeLibraryDir,allowPerfetto=true)}
                     add("get_app_runtime"){AppRuntimeDiagnostics.inspect(pkg)}
                     add("get_battery_diagnostics"){DeviceDiagnostics.battery()}
                     add("get_thermal_state"){OnDemandSystemDiagnostics.thermal()}

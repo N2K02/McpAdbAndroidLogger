@@ -663,3 +663,7 @@ counter-reset and screen-off coverage checks. No app cause is guessed. Missing
 privilege, unavailable counters, charging, screen changes and long gaps suppress
 unsupported conclusions. Six-hour per-category cooldowns limit repeat reports.
 No new wake lock, remote polling, automatic upload or AI invocation is added.
+
+### Privileged pressure diagnostics (experimental)
+
+The existing `get_memory_pressure` tool checks memory, CPU and I/O PSI through shell procfs access first. If any required resource is missing, an explicit request may collect a five-second `linux.sys_stats` Perfetto trace (500 ms cadence), using Android's supported system probes and the existing verified local trace processor. Temporary files are removed after the request; no root, SELinux changes, background trace or raw trace upload is used. `pressure` contains resource-specific counters, `direct_psi_status` preserves procfs errors, and `perfetto_psi_status` reports capture/analysis availability. Perfetto window percentages are measured from cumulative nanosecond counter deltas, not invented rolling averages. The original `psi` field remains the memory resource. Correlation includes bounded LMKD log evidence; device-wide PSI is not proof of app-specific causality. Production firmware support must be verified on-device.

@@ -44,6 +44,9 @@ internal class IncidentArchive(
     private val fields=setOf("id","kind","event_at_ms","captured_at_ms","signature","package_name","app_attribution",
         "app_frames","cause_classes","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
     private val healthFields=setOf("app_cpu_percent_sum","app_pss_kib","device_available_ram_kib","device_swap_used_kib",
+        "device_psi_memory_some_window_percent","device_psi_memory_full_window_percent",
+        "device_psi_cpu_some_window_percent","device_psi_cpu_full_window_percent",
+        "device_psi_io_some_window_percent","device_psi_io_full_window_percent",
         "battery_level_percent","battery_temperature_c","thermal_status_code","on_battery_ms_since_charge",
         "screen_off_ms_since_charge","statistics_started_at","app_estimated_mah_since_charge","app_cpu_ms_since_charge","app_battery_attribution",
         "observation_ms","battery_drop_percent","battery_percent_per_hour","device_cpu_busy_percent",

@@ -131,6 +131,8 @@ internal object IncidentEvidence {
         val evidence=JSONObject().put("app_cpu_percent_sum",cpuValues.takeIf{it.isNotEmpty()}?.sum()?:JSONObject.NULL)
             .put("app_pss_kib",number(runtime,"total_pss_kib"))
             .put("device_available_ram_kib",number(mem,"available_ram_kib")).put("device_swap_used_kib",number(mem,"swap_used_kib"))
+            .apply { for(resource in PressureDiagnostics.resources)for(kind in listOf("some","full"))
+                put("device_psi_"+resource+"_"+kind+"_window_percent",PressureDiagnostics.healthWindowPercent(mem,resource,kind)) }
             .put("battery_level_percent",number(bat,"level_percent")).put("battery_temperature_c",number(bat,"temperature_c"))
             .put("thermal_status_code",number(thermal,"thermal_status_code"))
             .put("on_battery_ms_since_charge",number(bat,"on_battery_ms_since_charge"))
