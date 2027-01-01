@@ -59,6 +59,13 @@ class PressureDiagnosticsTest {
         assertEquals(1.0,PressureDiagnostics.healthWindowPercent(report,"memory","full"))
     }
 
+    @Test fun systemCpuFullIsNeverTreatedAsMeaningfulPressure(){
+        val trace=PressureDiagnostics.parseTrace("psi.cpu.full,1,1000000000,0\npsi.cpu.full,1,2000000000,0")
+        assertEquals(0,trace.length())
+        val d=JSONObject().put("cpu",PressureDiagnostics.parseProc("full avg10=0 avg60=0 avg300=0 total=0"))
+        assertFalse(PressureDiagnostics.merge(d,trace).getJSONObject("cpu").has("full"))
+    }
+
     @Test fun memorySectionsRemainIndependent(){
         val r=DeviceDiagnostics.parseMemory("MemTotal: 10000 kB\nMemAvailable: 5000 kB\n__MCP_PSI__\nPermission denied\n__MCP_PSI_CPU__\nsome avg10=1 avg60=2 avg300=3 total=5\n__MCP_PSI_IO__\nNo such file")
         assertEquals("permission_denied",r.getString("psi_status"))

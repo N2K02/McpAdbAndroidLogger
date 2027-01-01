@@ -66,6 +66,8 @@ internal object PressureDiagnostics {
             val delta=last.total-first.total
             if(duration !in 250_000_000L..7_000_000_000L||delta>duration.toDouble())continue
             val (resource,kind)=names.getValue(name)
+            // System-wide CPU full is undefined (Linux exports zero for compatibility).
+            if(resource=="cpu"&&kind=="full")continue
             val rows=result.optJSONObject(resource)?:JSONObject().also{result.put(resource,it)}
             rows.put(kind,JSONObject().put("source","perfetto_sys_stats")
                 .put("sample_count",samples.size).put("sample_window_ms",duration/1e6)
@@ -83,6 +85,7 @@ internal object PressureDiagnostics {
             for(kind in listOf("some","full")){
                 val d=direct.optJSONObject(resource)?.optJSONObject(kind)
                 val t=traced.optJSONObject(resource)?.optJSONObject(kind)
+                if(resource=="cpu"&&kind=="full")continue
                 if(d!=null||t!=null)rows.put(kind,d?:t)
             }
             all.put(resource,rows)
@@ -92,7 +95,7 @@ internal object PressureDiagnostics {
 
     internal fun complete(rows:JSONObject):Boolean = resources.all { resource ->
         val r=rows.optJSONObject(resource)
-        r?.has("some")==true && (resource=="cpu"||r.has("full"))
+        r!=null && r.has("some") && (resource=="cpu"||r.has("full"))
     }
 
     internal data class Outcome(val status:String,val rows:JSONObject=JSONObject())
@@ -112,7 +115,7 @@ internal object PressureDiagnostics {
         var copied=false
         var traceAttempted=false
         try {
-            return withTimeoutOrNull(26_000L) {
+            return withTimeoutOrNull(20_000L) {
                 val path=checked("command -v trace_processor_shell").output
                 val executable=SurfaceActivityDiagnostics.resolveProcessor(path,nativeLibraryDir)?.first
                     ?:return@withTimeoutOrNull Outcome("processor_unavailable")

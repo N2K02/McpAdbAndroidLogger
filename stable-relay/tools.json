@@ -422,7 +422,7 @@
     ]
   },
   {
-    "description": "Read RAM, swap and kernel PSI memory stall metrics in a bounded on-demand snapshot",
+    "description": "Read RAM, swap and device-wide memory/CPU/I/O PSI; uses bounded on-demand Perfetto fallback if direct procfs access is restricted",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -591,7 +591,7 @@
     ]
   },
   {
-    "description": "Capture bounded contemporaneous Logcat, CPU, memory and battery diagnostics",
+    "description": "Capture bounded sequential Logcat, CPU, memory/PSI, LMKD evidence and battery diagnostics; no causal attribution",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -901,7 +901,7 @@
     ]
   },
   {
-    "description": "Save an explicit bounded selected-app health report with contemporaneous CPU/RAM/battery/thermal evidence",
+    "description": "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

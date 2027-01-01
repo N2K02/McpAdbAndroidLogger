@@ -142,7 +142,7 @@ internal object LocalMcpProtocol {
             "Read decoder/surface lifecycle hints plus separate main-app and Chromium renderer CPU snapshots",
             "Read selected ADB or Shizuku shell verification and latency",
             "Read battery temperature, charge state and estimated per-UID energy since charge on demand",
-            "Read RAM, swap and kernel PSI memory stall metrics in a bounded on-demand snapshot",
+            "Read RAM, swap and device-wide memory/CPU/I/O PSI; uses bounded on-demand Perfetto fallback if direct procfs access is restricted",
             "Read currently held partial wakelocks plus per-UID partial hold times since charge",
             "Store an in-memory battery/wakelock baseline for a later screen-off comparison; no polling",
             "Read delta wake-lock durations and actual reported screen-off duration since the baseline",
@@ -150,7 +150,7 @@ internal object LocalMcpProtocol {
             "Sample 3-10 seconds of SurfaceFlinger TimeStats frames and compositor CPU, rank likely app render contributors; momentarily resets TimeStats",
             "Collect a 3-10 second Perfetto FrameTimeline and scheduling trace where an on-device processor is available; returns sanitized per-app counts and shared compositor CPU only",
             "List built-in and locally saved diagnostic Logcat profiles",
-            "Capture bounded contemporaneous Logcat, CPU, memory and battery diagnostics",
+            "Capture bounded sequential Logcat, CPU, memory/PSI, LMKD evidence and battery diagnostics; no causal attribution",
             "Inspect exact app processes, total PSS and Android runtime permission grants on demand",
             "Read safe AppOps modes for a validated app without revealing operation history",
             "Inspect exact-app running service and foreground-service hints on demand",
@@ -162,7 +162,7 @@ internal object LocalMcpProtocol {
             "List bounded local private incident report metadata; explicit selected phone, no new capture",
             "Read one complete structured incident report; receipt is only valid after a complete response",
             "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
-            "Save an explicit bounded selected-app health report with contemporaneous CPU/RAM/battery/thermal evidence"
+            "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence"
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->

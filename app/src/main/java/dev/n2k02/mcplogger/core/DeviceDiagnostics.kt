@@ -58,7 +58,7 @@ internal object DeviceDiagnostics {
         AdbTransport.exec(cmd, timeoutMs = TIMEOUT_MS).getOrThrow()
 
     suspend fun memory(nativeLibraryDir:String?=null, allowPerfetto:Boolean=false): JSONObject = snapshot {
-        val raw = command(MEMORY_COMMAND)
+        val raw = AdbTransport.exec(MEMORY_COMMAND, timeoutMs = 5_000L).getOrThrow()
         val taken=System.currentTimeMillis()
         val result=withContext(Dispatchers.Default) { parseMemory(raw) }
         val direct=result.getJSONObject("pressure")
@@ -152,12 +152,12 @@ internal object DeviceDiagnostics {
                 "__MCP_PSI_CPU__" -> {inPsi=true;resource="cpu";continue}
                 "__MCP_PSI_IO__" -> {inPsi=true;resource="io";continue}
             }
-            if(inPsi){pressureText.getOrPut(resource){StringBuilder()}.append(line.take(512)).append('\n');if(resource!="memory")continue}
-            if (!inPsi) {
-                val m = kvRegex.matchEntire(line.trim()) ?: continue
-                mem[m.groupValues[1]] = m.groupValues[2].toLongOrNull() ?: continue
-            } else {
-
+            if(inPsi){
+                val buffer=pressureText.getOrPut(resource){StringBuilder()}
+                if(buffer.length<8192)buffer.append(line.take(512)).append('\n')
+            }else{
+                val m=kvRegex.matchEntire(line.trim())?:continue
+                mem[m.groupValues[1]]=m.groupValues[2].toLongOrNull()?:continue
             }
         }
         val pressure=JSONObject()
@@ -197,7 +197,7 @@ internal object DeviceDiagnostics {
             .put("pressure",pressure).put("direct_psi_status",directStatus)
             .put("notes","Direct PSI reports kernel rolling averages; Perfetto reports measured short-window stalls only. " +
                 "Missing metrics remain unavailable, never zero. RAM and swap alone do not establish stall pressure. " +
-                "CPU full may be undefined on some kernels. All PSI is device-wide, not per-app.")
+                "System-wide CPU full is undefined and omitted from live results. PSI is device-wide, not per-app.")
     }
 
     internal fun parseBattery(text: String): JSONObject {

@@ -486,9 +486,9 @@ object LocalMcpServer {
             val begin=System.currentTimeMillis()
             val metrics=kotlinx.coroutines.runBlocking {
                 val result=linkedMapOf<String,JSONObject>()
-                kotlinx.coroutines.withTimeout(75_000L){
+                kotlinx.coroutines.withTimeout(58_000L){
                     suspend fun add(name:String,block:suspend()->JSONObject){
-                        try { result[name]=kotlinx.coroutines.withTimeoutOrNull(if(name=="get_memory_pressure")40_000L else 7_500L){block()}?:JSONObject().put("status","unavailable") }
+                        try { result[name]=kotlinx.coroutines.withTimeoutOrNull(if(name=="get_memory_pressure")32_000L else 6_000L){block()}?:JSONObject().put("status","unavailable") }
                         catch(e:kotlinx.coroutines.CancellationException){throw e}
                         catch(_:Exception){result[name]=JSONObject().put("status","unavailable")}
                     }
