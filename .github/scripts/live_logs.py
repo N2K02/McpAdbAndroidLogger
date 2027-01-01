@@ -11,6 +11,7 @@ from collections import Counter
 
 import ui_tour as ui
 import native_profile as profile
+import reliability_smoke as reliability
 
 SOURCE = Path("app/src/main/java/dev/n2k02/mcplogger/core/DiagnosticLogcat.kt")
 
@@ -288,6 +289,20 @@ try:
     try:
         ui.adb("shell","cmd","uimode","night","yes")
         time.sleep(3)
+        # A theme change after the disposable Settings crash can return to
+        # Launcher and recreate Logger. Explicitly reopen and check its own
+        # resumed activity and navigation instead of tapping a foreign surface.
+        for attempt in range(3):
+            launch=ui.adb("shell","am","start","-W","-n",PKG+"/.MainActivity")
+            assert "Status: ok" in launch,"Could not reopen signed Logger after theme change"
+            try:
+                reliability.await_state(lambda: reliability.app_resumed(PKG),10,
+                                        "Logger was not resumed after theme change")
+                reliability.tap_nav("Settings",PKG)
+                break
+            except AssertionError:
+                if attempt==2: raise
+                time.sleep(1)
         # Owner-only local individual deletion on the same disposable synthetic
         # report. Use the pending filter (one reviewed fixture); first Cancel,
         # prove the report and unchanged eligibility remain, then Delete. The
@@ -297,7 +312,6 @@ try:
         assert item["id"] in previous
         assert len(previous)>=2 and before_delete["count"]==len(previous), "Must prove preservation of at least one real unrelated synthetic saved report"
         assert sum(r["status"]=="pending_deletion" for r in previous.values())==1, "Ambiguous synthetic deletion target"
-        tap("Settings")
         tap("Local issues")
         until("local archive restored","Incident overview",15)
         for _ in range(5):
