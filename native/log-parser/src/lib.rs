@@ -338,3 +338,4 @@ fn incident_due(mark_wall:i64,mark_elapsed:i64,mark_boot:i64,wall:i64,elapsed:i6
         assert!(!incident_due(100,20,-1,100+INCIDENT_GRACE,0,-1));
     }
 }
+mod triage;

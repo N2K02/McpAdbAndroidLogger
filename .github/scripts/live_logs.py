@@ -239,6 +239,29 @@ try:
     assert call("ack_incident_review",ackargs)["delete_eligible_at_ms"]==marked["delete_eligible_at_ms"]
     assert "evidence" in call("read_incident_report",args),"Reviewed report removed before grace"
     print("PASS: signed authenticated incident full-read receipt, idempotent review, 72h grace and retained evidence")
+    # The triage endpoint deliberately reads the crash/history buffers, not
+    # the manual Search fixture in main. Trigger a fresh disposable Settings
+    # process crash and wait for the matching PID in Android's crash buffer.
+    victim="com.android.settings"
+    ui.adb("shell","am","start","-W","-a","android.settings.SETTINGS")
+    pids=ui.adb("shell","pidof",victim).split()
+    assert pids and all(pid.isdigit() for pid in pids),"No synthetic crash process"
+    ui.adb("shell","am","crash",victim)
+    for _ in range(15):
+        crash_rows=ui.adb("shell","logcat -b crash -v uid -v epoch -d -t 1500")
+        if any(re.search(re.escape("Process: "+victim+", PID: "+pid)+r"(?![0-9])",crash_rows) for pid in pids):
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError("Synthetic Settings crash missing from crash buffer")
+    triage=call("get_crash_triage",{"device_id":device,"limit":50})
+    assert triage["event_count"]>0 and any(
+        row["type"]=="java_crash" for row in triage["signatures"]
+    ),"Signed crash triage did not classify the disposable crash"
+    assert "Crash triage aggregation: Rust" in ui.adb("logcat","-d","-s","LoggerTriage:I","*:S"),"Signed triage did not execute Rust"
+    ui.adb("shell","am","start","-W","-n",PKG+"/.MainActivity")
+    print("PASS: signed authenticated crash triage via Rust aggregation")
+
 finally:
     ui.adb("forward","--remove","tcp:18765",check=False)
     token=None

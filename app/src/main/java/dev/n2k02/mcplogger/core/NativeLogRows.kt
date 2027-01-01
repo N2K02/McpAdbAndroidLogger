@@ -33,6 +33,14 @@ internal object NativeLogRows {
         val result=try{incidentDueNative(rows,now.wall,now.elapsed,now.boot)}catch(_:LinkageError){return null}
         return result?.takeIf{it.size==rows.size/3&&it.all{v->v in 0..1}}
     }
+    @JvmStatic private external fun crashTriageNative(keys:IntArray,times:LongArray,limit:Int):LongArray?
+
+    /** Primitive identities and timestamps only; no user text or app identifiers cross JNI. */
+    internal fun crashTriage(keys:IntArray,times:LongArray,limit:Int):LongArray? {
+        if(times.size>200||keys.size!=times.size*2||limit !in 1..50||!available) return null
+        return try { crashTriageNative(keys,times,limit) } catch (_:LinkageError){ null }
+    }
+
     @JvmStatic private external fun learnNoiseNative(rows:IntArray,shapes:IntArray,today:Int):IntArray?
 
     internal val noiseConfirmed = java.util.concurrent.atomic.AtomicBoolean(false)

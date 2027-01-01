@@ -75,3 +75,21 @@ JNIEXPORT jintArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_incident
     if(result)(*env)->SetIntArrayRegion(env,result,0,n/3,out);
     return result;
 }
+
+extern int32_t n2k02_crash_triage(const int32_t*,size_t,const int64_t*,size_t,int64_t*,size_t);
+JNIEXPORT jlongArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_crashTriageNative(
+    JNIEnv *env,jclass clazz,jintArray keys,jlongArray times,jint limit) {
+    (void)clazz;
+    if (!keys || !times || limit < 1 || limit > 50) return NULL;
+    jsize n = (*env)->GetArrayLength(env,times);
+    if (n < 0 || n > 200 || (*env)->GetArrayLength(env,keys) != n*2) return NULL;
+    jint ids[400]; jlong values[200], out[400];
+    (*env)->GetIntArrayRegion(env,keys,0,n*2,ids);
+    (*env)->GetLongArrayRegion(env,times,0,n,values);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    jint count = n2k02_crash_triage(ids,(size_t)n,values,(size_t)limit,out,(size_t)limit*8);
+    if (count < 0 || count > limit*8 || count % 8 != 0) return NULL;
+    jlongArray result=(*env)->NewLongArray(env,count);
+    if (result) (*env)->SetLongArrayRegion(env,result,0,count,out);
+    return result;
+}
