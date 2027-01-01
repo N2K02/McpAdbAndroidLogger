@@ -132,7 +132,6 @@ fun LoggerApp(onQuit: () -> Unit) {
     ) { padding ->
         when (page) {
             Page.HOME -> HomePage(Modifier.padding(padding),
-                onLogs = { navigateTo(Page.LOGS) },
                 onAdb = { navigateTo(Page.SHIZUKU) }, onMcp = { navigateTo(Page.BRIDGE) },
                 onIssues = { navigateTo(Page.LOCAL_ISSUES) })
             Page.SETTINGS -> Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
@@ -179,9 +178,9 @@ private fun SettingsRow(title: String, subtitle: String,
 }
 
 @Composable
-private fun HomePage(modifier: Modifier, onLogs: () -> Unit,
+private fun HomePage(modifier: Modifier,
     onAdb: () -> Unit, onMcp: () -> Unit, onIssues: () -> Unit) {
-    HomeDashboard(modifier, onLogs, onAdb, onMcp, onIssues)
+    HomeDashboard(modifier, onAdb, onMcp, onIssues)
 }
 
 @Composable

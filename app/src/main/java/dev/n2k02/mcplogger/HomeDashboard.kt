@@ -13,32 +13,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.n2k02.mcplogger.core.MonitorState
-import dev.n2k02.mcplogger.core.LogMonitorService
-import dev.n2k02.mcplogger.core.LogDayPolicy
-import dev.n2k02.mcplogger.core.LogCaptureStats
 import java.text.DateFormat
 import java.util.Date
 
-/** Home is a single manual-Logcat overview; MCP diagnostics are remote-only. */
+/** Home shows connection health, local issues and MCP activity. Manual Logcat stays in Logs. */
 @Composable
 internal fun HomeDashboard(
     modifier: Modifier = Modifier,
-    onLogs: () -> Unit,
     onAdb: () -> Unit,
     onMcp: () -> Unit,
     onIssues: () -> Unit = {},
 ) {
-    val active by MonitorState.active.collectAsState()
     val inFlight by MonitorState.mcpToolsInFlight.collectAsState()
     val mcpReadCount by MonitorState.mcpReadCount.collectAsState()
     val mcpLastReadAt by MonitorState.mcpLastReadAt.collectAsState()
-    val adb by MonitorState.adb.collectAsState()
     val tunnel by MonitorState.tunnel.collectAsState()
-    val stats by MonitorState.captureStats.collectAsState()
-    val manualLogs by MonitorState.logs.collectAsState()
-    val today = LogDayPolicy.dayStart(System.currentTimeMillis())
-    val currentStats = if (stats.dayStartMs == today) stats else LogCaptureStats(dayStartMs = today)
-    val buffered = manualLogs.count { it.epochMillis >= today }
     val backend by dev.n2k02.mcplogger.adb.ConnectionBackend.selected.collectAsState()
     val verified by dev.n2k02.mcplogger.adb.AdbCoordinator.verified.collectAsState()
     val mcpActive = inFlight.isNotEmpty()
@@ -68,53 +57,6 @@ internal fun HomeDashboard(
         }
 
         LocalIssuesHomeCard(onIssues)
-
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CardHeader(Icons.Rounded.Terminal, "Manual Logcat (Today)",
-                    if (active) Tone.BUSY else Tone.IDLE,
-                    if (active) "Reading" else if (verified) "Ready" else "No shell access",
-                    subtitle = "Local searches only")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HomeInlineMetric("Captured today", currentStats.uniqueCaptured.toString(),
-                        Modifier.weight(1f), emphasized = true)
-                    VerticalDivider(Modifier.height(44.dp))
-                    HomeInlineMetric("Buffered", buffered.toString(),
-                        Modifier.weight(1f).padding(start = 16.dp))
-                }
-                HorizontalDivider()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Manual searches: " + currentStats.scanCycles,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text("Last manual search: " +
-                            if (currentStats.lastSuccessAtMillis == 0L) "—"
-                            else DateFormat.getTimeInstance(DateFormat.SHORT)
-                                .format(Date(currentStats.lastSuccessAtMillis)),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = onLogs, enabled = !active,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
-                        Icon(Icons.Rounded.Terminal, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Manual Logs", maxLines = 1)
-                    }
-                }
-                if (currentStats.readFailures > 0) {
-                    Text("Manual read errors: " + currentStats.readFailures,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.labelSmall)
-                }
-                TextButton(onClick = { LogMonitorService.resetHomeStatistics() },
-                    modifier = Modifier.align(Alignment.End)) {
-                    Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reset Home statistics")
-                }
-            }
-        }
 
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

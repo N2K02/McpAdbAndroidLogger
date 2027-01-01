@@ -9,10 +9,10 @@ an agent may call again when it needs new evidence. A completed ADB request
 can take longer than 10 seconds on a slow or blocked transport; a universal
 10-second capture guarantee is not advertised.
 
-Home and the Logs menu are for **manual Logcat**. Their cache, search count,
-and captured-entry statistics are separate from MCP reads. Home additionally
-shows a read-only MCP Logcat request count and active tool count. The Logs
-page includes a **Search** button and owner-only TXT, JSON, ZIP export.
+The Logs menu is for **manual Logcat**. Its cache, search count,
+and captured-entry statistics are separate from MCP reads. Home shows
+connection health, Local issues and MCP Logcat request and active tool counts.
+The Logs page includes a **Search** button and owner-only TXT, JSON, ZIP export.
 
 MCP Audits is the second main-navigation item, available only in the Android
 UI. Remote access to audit history has been removed; request metadata remains

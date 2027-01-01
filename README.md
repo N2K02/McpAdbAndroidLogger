@@ -187,9 +187,9 @@ unchanged. Update the experimental APK to receive this behavior.
 ## Home, MCP Audits and manual Android Logcat
 
 The bottom navigation is **Home · Audits · Logs · Settings · Quit**.
-Home has one page with manual Logcat statistics and a separate MCP activity
-card (read count, active tools and last read time). Home no longer contains
-performance or connection tabs, and MCP reads never modify manual Logs or
+Home shows connection health, Local issues and MCP activity (read count, active
+tools and last read time). Manual Logcat is available only from Logs. Home has
+no performance or connection tabs, and MCP reads never modify manual Logs or
 manual search statistics. Shizuku access and MCP connection settings remain under Settings.
 
 **Logs** is for manual Logcat only. Tap **Search** for an explicit device
@@ -312,10 +312,6 @@ callback cannot reach ChatGPT, restart connection setup using the current URL.
   buffers (including logs from other apps). It resets the app's captured-log
   cache, dedup window and current-session counters only on success. New
   events appear after the next explicit manual or MCP refresh.
-- **Home → Logcat activity → Reset Home statistics** resets the scan totals,
-  error count and last-scan timestamp without deleting the buffered events.
-  Shizuku access, public MCP URL, access key and live statuses remain
-  authoritative and unchanged.
 - None of these actions deletes **Audits** records; use that
   screen's separate Clear history button for the private MCP audit journal.
 
@@ -403,9 +399,8 @@ Clearing the actual device Logcat requires separate confirmation in the More
 menu. Export anything you wish to retain before the local midnight rollover;
 the app deliberately does not save previous days' captured logs.
 
-The **Home → Logcat (Today)** card also resets at local midnight: captured,
-shown, buffered, read-cycle and last-refresh counters refer to the current
-local day. Performance snapshots perform no background CPU/GPU polling;
+Manual capture statistics continue to use the local day and reset at local
+midnight; they are no longer displayed on Home. Performance snapshots perform no background CPU/GPU polling;
 parsing of potentially large gfxinfo output is dispatched off the UI thread
 and only the latest 240 UI frame records are retained.
 
