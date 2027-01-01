@@ -136,6 +136,103 @@ class IncidentArchiveTest {
         assertEquals(0,a.append(listOf(report("old"))))
     }
 
+    @Test fun manualDeleteIsSingleLocalReportAndSuppressesDuplicateCapture() {
+        val a=store()
+        val unread=report("unread")
+        val reviewed=report("reviewed",clock.wall-10)
+        val other=report("other",clock.wall-20)
+        a.append(listOf(unread,reviewed,other))
+        val mark=ack(a,reviewed)
+        val before=a.updates.value
+        val id=unread.getString("id")
+        assertEquals(IncidentArchive.LocalDeleteResult.DELETED,a.localDelete(id))
+        assertEquals(before+1,a.updates.value)
+        assertNull(a.localDetail(id))
+        assertEquals("not_found",a.read(id,principal).body.getString("status"))
+        assertEquals(2,count(a))
+        assertEquals(mark.getLong("delete_eligible_at_ms"),a.localDetail(reviewed.getString("id"))!!.getLong("delete_eligible_at_ms"))
+        assertNotNull(a.localDetail(other.getString("id")))
+        assertEquals(0,store().append(listOf(unread)))
+        assertEquals(IncidentArchive.LocalDeleteResult.NOT_FOUND,a.localDelete(id))
+        assertEquals(IncidentArchive.LocalDeleteResult.DELETED,a.localDelete(reviewed.getString("id")))
+        assertEquals(1,count(a))
+        assertNotNull(a.localDetail(other.getString("id")))
+        assertEquals(0,store().append(listOf(reviewed)))
+    }
+
+    @Test fun manualDeleteInvalidOrNotFoundHasNoWritesAndDoesNotPruneOtherRecords() {
+        val a=store()
+        val old=report("old"); val keep=report("keep")
+        a.append(listOf(old,keep))
+        ack(a,old)
+        val before=text
+        val revision=a.updates.value
+        clock=clock.copy(wall=clock.wall+IncidentArchive.GRACE,elapsed=clock.elapsed+IncidentArchive.GRACE)
+        assertThrows(IllegalArgumentException::class.java){a.localDelete("../structured-incidents-v1.json")}
+        assertThrows(IllegalArgumentException::class.java){a.localDelete("A".repeat(64))}
+        assertEquals(IncidentArchive.LocalDeleteResult.NOT_FOUND,a.localDelete(IncidentEvidence.digest("absent")))
+        assertEquals(before,text)
+        assertEquals(revision,a.updates.value)
+        // Explicit deletion of other report must not run a cleanup of even
+        // an already eligible unrelated row inside this transaction.
+        assertEquals(IncidentArchive.LocalDeleteResult.DELETED,a.localDelete(keep.getString("id")))
+        val persisted=JSONObject(text!!).getJSONArray("records")
+        assertEquals(1,persisted.length())
+        assertEquals(old.getString("id"),persisted.getJSONObject(0).getJSONObject("report").getString("id"))
+        a.cleanup()
+        assertEquals(0,count(a))
+    }
+
+    @Test fun manualDeleteFailedOrUnconfirmedStorageDoesNotClaimSuccess() {
+        var failureMode=0
+        val a=IncidentArchive({text},{candidate ->
+            when(failureMode) {
+                1 -> throw java.io.IOException("synthetic write failure")
+                2 -> Unit // Atomic writer silently left old archive intact.
+                else -> text=candidate
+            }
+        },{clock})
+        val r=report("failed")
+        val id=r.getString("id")
+        a.append(listOf(r))
+        val before=text
+        val revision=a.updates.value
+        failureMode=1
+        assertThrows(java.io.IOException::class.java){a.localDelete(id)}
+        assertEquals(before,text)
+        assertEquals(revision,a.updates.value)
+        failureMode=2
+        assertThrows(IllegalStateException::class.java){a.localDelete(id)}
+        assertEquals(before,text)
+        assertEquals(revision,a.updates.value)
+        assertNotNull(a.localDetail(id))
+        failureMode=0
+        assertEquals(IncidentArchive.LocalDeleteResult.DELETED,a.localDelete(id))
+        assertNull(a.localDetail(id))
+    }
+
+    @Test fun concurrentManualDeleteAndReceiptDeliveryDoNotResurrectOrTouchOtherReport() {
+        val a=store()
+        val deleted=report("delete-race"); val kept=report("keep-race")
+        a.append(listOf(deleted,kept))
+        val id=deleted.getString("id")
+        val read=a.read(id,principal)
+        val keptRead=a.read(kept.getString("id"),principal)
+        a.delivered(keptRead.delivery!!)
+        val pool=java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val start=java.util.concurrent.CountDownLatch(1)
+            val deletion=pool.submit<IncidentArchive.LocalDeleteResult>{start.await();a.localDelete(id)}
+            val delivery=pool.submit<Unit>{start.await();a.delivered(read.delivery!!);a.append(listOf(deleted));Unit}
+            start.countDown()
+            assertEquals(IncidentArchive.LocalDeleteResult.DELETED,deletion.get(5,java.util.concurrent.TimeUnit.SECONDS))
+            delivery.get(5,java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals("not_found",a.acknowledge(id,read.body.getString("review_receipt"),principal).getString("status"))
+            assertEquals(1,count(a))
+            assertEquals("pending_deletion",a.acknowledge(kept.getString("id"),keptRead.body.getString("review_receipt"),principal).getString("status"))
+        } finally { pool.shutdownNow() }
+    }
+
     @Test fun nativeBatchMatchesManagedGraceAndBoundaries(){
         if(java.lang.Boolean.getBoolean("n2k02.native.required"))assertTrue(NativeLogRows.available)
         val rng=kotlin.random.Random(11)

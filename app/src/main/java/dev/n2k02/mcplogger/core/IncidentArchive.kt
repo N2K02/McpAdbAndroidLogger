@@ -121,7 +121,22 @@ internal class IncidentArchive(
         else->value.toString()
     }
     private fun contentDigest(report:JSONObject)=IncidentEvidence.digest(canonical(report))
-    private fun persist(s:State){ val text=encoded(s);check(text.toByteArray().size<=MAX_BYTES);save(text);revision.value++ }
+    private fun persist(s:State, verifyReadback:Boolean=false){
+        val text=encoded(s)
+        check(text.toByteArray().size<=MAX_BYTES)
+        save(text)
+        // Local permanent deletion must not report success if the atomic
+        // writer failed silently or the durable archive cannot be read back.
+        if(verifyReadback)check(load()==text){"Incident archive write not confirmed"}
+        revision.value++
+    }
+    private fun retire(s:State,records:List<Record>){
+        records.forEach{r->s.retired[r.report.getString("id")]=r.report.getLong("event_at_ms")}
+        s.records.removeAll(records.toSet())
+        while(s.retired.size>MAX_RETIRED){
+            val first=s.retired.entries.first();s.cutoff=maxOf(s.cutoff,first.value);s.retired.remove(first.key)
+        }
+    }
     private fun prune(s:State,now:IncidentClock):Boolean {
         val marked=s.records.filter{it.marked!=null}
         if(marked.isEmpty())return false
@@ -134,11 +149,7 @@ internal class IncidentArchive(
             managed&&(native?.get(i)?:1)==1
         }
         if(due.isEmpty())return false
-        due.forEach{r->s.retired[r.report.getString("id")]=r.report.getLong("event_at_ms")}
-        s.records.removeAll(due.toSet())
-        while(s.retired.size>MAX_RETIRED){
-            val first=s.retired.entries.first();s.cutoff=maxOf(s.cutoff,first.value);s.retired.remove(first.key)
-        }
+        retire(s,due)
         return true
     }
     @Synchronized fun cleanup(){ val s=readState();if(prune(s,clock()))persist(s) }
@@ -224,6 +235,20 @@ internal class IncidentArchive(
         val s=readState();if(prune(s,clock()))persist(s)
         val r=s.records.firstOrNull{it.report.getString("id")==id}?:return null
         return metadata(r).put("evidence",JSONObject(r.report.toString()))
+    }
+    enum class LocalDeleteResult { DELETED, NOT_FOUND }
+    /** Owner-confirmed local UI only. A validated identifier selects exactly one
+     * record in the private archive; no filesystem path or shell operation.
+     * A retired ID keeps an old log event from re-creating this report.
+     * Deliberately do not prune unrelated records or mark a review receipt. */
+    @Synchronized fun localDelete(id:String):LocalDeleteResult {
+        require(idPattern.matches(id))
+        val s=readState()
+        val record=s.records.firstOrNull{it.report.getString("id")==id}
+            ?:return LocalDeleteResult.NOT_FOUND
+        retire(s,listOf(record))
+        persist(s,verifyReadback=true)
+        return LocalDeleteResult.DELETED
     }
     @Synchronized fun read(id:String,principal:String):Read{
         require(idPattern.matches(id)&&idPattern.matches(principal))

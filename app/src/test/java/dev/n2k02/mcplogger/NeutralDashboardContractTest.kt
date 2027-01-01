@@ -47,6 +47,30 @@ class NeutralDashboardContractTest {
         assertTrue(issues.contains("Only a successfully delivered, authenticated review can start the 72-hour grace period"))
     }
 
+    @Test fun singleManualDeletionRemainsLocalConfirmedAndRefreshesArchive() {
+        val issues = code("LocalIssuesScreen.kt")
+        val archive = code("core/IncidentArchive.kt")
+        assertTrue(issues.contains("onDelete={if(!deleting)deleteTarget=DeleteTarget(id"))
+        assertTrue(issues.contains("deleteTarget?.let { target ->"))
+        assertTrue(issues.contains("val id=target.id"))
+        assertTrue(issues.contains("title={Text(\"Delete saved report?\")}"))
+        assertTrue(issues.contains("Text(\"Delete permanently\""))
+        assertTrue(issues.contains("dismissButton={TextButton(onClick={deleteTarget=null}){Text(\"Cancel\")}}"))
+        assertTrue(issues.contains("withContext(Dispatchers.IO){archive.localDelete(id)}"))
+        assertTrue(issues.contains("refresh++"))
+        assertTrue(issues.contains("Delete not confirmed"))
+        assertFalse(issues.contains("archive.clearOwned()"))
+        val single = archive.substringAfter("fun localDelete(id:String)").substringBefore("@Synchronized fun read(")
+        assertTrue(single.contains("require(idPattern.matches(id))"))
+        assertTrue(single.contains("retire(s,listOf(record))"))
+        assertTrue(single.contains("persist(s,verifyReadback=true)"))
+        assertFalse(single.contains("prune("))
+        val dir = listOf(File("app/src/main/java"), File("../app/src/main/java")).first { it.isDirectory }
+        val callers = dir.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .filter { it.readText().contains(".localDelete(") }.map { it.name }.toList()
+        assertEquals(listOf("LocalIssuesScreen.kt"),callers)
+    }
+
     @Test fun severityAndConnectionStatesRemainTruthfulWithCompactAccents() {
         val status = code("StatusUi.kt")
         assertTrue(status.contains("Tone.GOOD -> N2K02DashboardTone.GOOD"))

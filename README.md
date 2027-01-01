@@ -609,6 +609,13 @@ The local-only page shows unread, AI-delivered/awaiting-review, and marked-for-d
 reports with expandable structured evidence, delivery/review timestamps, and the
 72-hour deletion eligibility countdown. Viewing a report in the UI does not issue
 an AI receipt, acknowledge a review, or delete it. Counts update on archive changes.
+To manually remove an individual report (unread, AI-read or pending deletion), tap
+**Delete report** on its card and confirm **Delete permanently**. This deletes only
+that local saved report, not Android Logcat, audits or other reports. The archive
+retains a bounded retired-ID marker so the same retained event does not just
+reappear. Cancel leaves the report alone; if deletion cannot be confirmed, the
+app refreshes the list and reports the problem. No remote MCP delete action is
+added. The automatic 72-hour policy remains unchanged.
 Enable **Save private incident reports** and **Automatic local checks** locally,
 or use the existing controls under Logs → Storage.
 Existing manual/authenticated Logcat reads save only bounded structured crash/ANR

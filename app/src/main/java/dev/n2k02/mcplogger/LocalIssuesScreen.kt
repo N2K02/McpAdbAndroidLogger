@@ -32,6 +32,8 @@ import dev.n2k02.mcplogger.core.IncidentArchiveDevice
 import dev.n2k02.mcplogger.core.MonitorState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.DateFormat
@@ -68,6 +70,7 @@ private fun deletionLabel(due:Long,now:Long):String {
 }
 
 private data class IssueOverview(val value:JSONObject?=null,val failed:Boolean=false)
+private data class DeleteTarget(val id:String,val title:String,val eventAt:Long)
 
 @Composable
 private fun rememberIssueOverview(archive:IncidentArchive,refresh:Int=0):IssueOverview {
@@ -123,6 +126,12 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
     var controlsExpanded by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf(IssueFilter.ALL) }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope=rememberCoroutineScope()
+    // Confirmation is tied to exactly one local ID and intentionally discarded
+    // if the activity is recreated before the owner confirms.
+    var deleteTarget by remember { mutableStateOf<DeleteTarget?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteFailure by remember { mutableStateOf(false) }
     val result=rememberIssueOverview(archive,refresh)
     val overview=result.value
     val automatic=remember(preferences){IncidentArchiveDevice.periodic(app)}
@@ -140,6 +149,54 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
         (0 until (array?.length()?:0)).mapNotNull{array?.optJSONObject(it)}
             .filter{filter==IssueFilter.ALL||it.issueFilter()==filter}
     }
+    deleteTarget?.let { target ->
+        val id=target.id
+        AlertDialog(
+            onDismissRequest={deleteTarget=null},
+            title={Text("Delete saved report?")},
+            text={Text(target.title+" · "+timeLabel(target.eventAt)+"\n\nPermanently remove only this saved incident report from this phone. This cannot be undone. Android Logcat and other saved reports will not be deleted. You can still review other reports normally.")},
+            confirmButton={
+                TextButton(onClick={
+                    if(!deleting){
+                        deleteTarget=null
+                        deleting=true
+                        scope.launch {
+                            try {
+                                when(withContext(Dispatchers.IO){archive.localDelete(id)}) {
+                                    IncidentArchive.LocalDeleteResult.DELETED -> {
+                                        if(expanded==id)expanded=null
+                                        Toast.makeText(app,"Report deleted",Toast.LENGTH_SHORT).show()
+                                    }
+                                    IncidentArchive.LocalDeleteResult.NOT_FOUND -> {
+                                        if(expanded==id)expanded=null
+                                        Toast.makeText(app,"This report is no longer saved",Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            } catch (cancelled:CancellationException) {
+                                throw cancelled
+                            } catch (_:Exception) {
+                                // Failure may be before or after the disk write;
+                                // show the refreshed archive, not a false success.
+                                deleteFailure=true
+                            } finally {
+                                deleting=false
+                                refresh++
+                            }
+                        }
+                    }
+                }, enabled=!deleting) {
+                    Text("Delete permanently",color=MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton={TextButton(onClick={deleteTarget=null}){Text("Cancel")}},
+        )
+    }
+    if(deleteFailure)AlertDialog(
+        onDismissRequest={deleteFailure=false},
+        title={Text("Delete not confirmed")},
+        text={Text("Could not confirm the saved report was deleted. Check the refreshed list and try again if it is still present.")},
+        confirmButton={TextButton(onClick={deleteFailure=false;refresh++}){Text("OK")}},
+    )
     LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item(key="overview") {
@@ -230,17 +287,20 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
         }
         items(reports,key={it.getString("id")}){row->
             val id=row.getString("id")
-            IssueCard(row,archive,revision,expanded==id,now){expanded=if(expanded==id)null else id}
+            IssueCard(row,archive,revision,expanded==id,now,
+                onToggle={expanded=if(expanded==id)null else id},
+                onDelete={if(!deleting)deleteTarget=DeleteTarget(id,row.issueTitle(),row.optLong("event_at_ms"))},deleteEnabled=!deleting)
         }
         item(key="privacy"){
-            Text("Opening a report here does not mark it as AI-read. Only a successfully delivered, authenticated review can start the 72-hour grace period. Cleanup may be delayed while Android is unavailable. No automatic upload.",
+            Text("Opening a report here does not mark it as AI-read. Only a successfully delivered, authenticated review can start the 72-hour grace period for automatic cleanup. You can also manually delete one report after confirming. Cleanup may be delayed while Android is unavailable. No automatic upload.",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expanded:Boolean,now:Long,onToggle:()->Unit){
+private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expanded:Boolean,now:Long,
+    onToggle:()->Unit,onDelete:()->Unit,deleteEnabled:Boolean){
     val context=LocalContext.current
     val status=row.issueFilter()
     val colors=MaterialTheme.colorScheme
@@ -286,6 +346,13 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
             Text(timeLabel(row.optLong("event_at_ms")),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             if(status==IssueFilter.PENDING)Text(deletionLabel(row.optLong("delete_eligible_at_ms"),now),
                 style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+            TextButton(onClick=onDelete,enabled=deleteEnabled,
+                modifier=Modifier.align(Alignment.End).heightIn(min=48.dp),
+                colors=ButtonDefaults.textButtonColors(contentColor=colors.error)) {
+                Icon(Icons.Rounded.DeleteOutline,contentDescription=null,Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Delete report")
+            }
             AnimatedVisibility(expanded){
                 val detail by produceState<JSONObject?>(null,row.getString("id"),revision){
                     value=withContext(Dispatchers.IO){runCatching{archive.localDetail(row.getString("id"))}.getOrNull()}
