@@ -37,7 +37,8 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * LogFox-compatible logcat capture. Read-only shell commands; collection is
- * stopped immediately by Quit. Background capture requires foreground notification.
+ * stopped immediately by Quit. Android requires a foreground-service token,
+ * but no notification permission or separate incident alerts are requested.
  */
 class LogMonitorService : Service() {
     companion object {
@@ -339,7 +340,6 @@ class LogMonitorService : Service() {
                 quitLifecycle.beginServiceQuit()
                 localIncidentJob?.cancel()
                 localIncidentJob = null
-                cancelIncidentAlert()
                 AdbRecoverySettings.setManuallyQuit(applicationContext, true)
                 dailyPruneJob?.cancel()
                 dailyPruneJob = null
@@ -538,13 +538,10 @@ class LogMonitorService : Service() {
         if (localIncidentJob?.isActive == true) return
         localIncidentJob = scope.launch {
             IncidentArchiveDevice.changes.collectLatest {
-                if (!localIncidentEnabled()) {
-                    cancelIncidentAlert()
-                    return@collectLatest
-                }
+                if (!localIncidentEnabled()) return@collectLatest
                 coroutineScope {
                     if (Build.VERSION.SDK_INT >= 29) launch { observeLocalThermal() }
-                    launch { LocalHealthMonitor(applicationContext,::localIncidentEnabled,::readLocalHealthShell,::showIncidentAlert).run() }
+                    launch { LocalHealthMonitor(applicationContext,::localIncidentEnabled,::readLocalHealthShell).run() }
                     while (isActive && localIncidentEnabled()) {
                         val attempted = scanLocalIncidents()
                         delay(if (attempted) IncidentScanGate.INTERVAL_MS else 60_000L)
@@ -587,11 +584,10 @@ class LogMonitorService : Service() {
             }
             if (localIncidentEnabled() && localShellReady() &&
                 generation == resetGate.deviceGeneration() && !MonitorState.clearingDeviceLogcat.value) {
-                val added = runCatching {
+                runCatching {
                     IncidentArchiveDevice.capture(applicationContext,rows,MonitorState.packageUids.value,
                         System.currentTimeMillis(),"opt_in_local_crash_scan")
-                }.getOrDefault(0)
-                if (added > 0) showIncidentAlert()
+                }
             }
             return true
         } finally { readLock.unlock() }
@@ -621,39 +617,14 @@ class LogMonitorService : Service() {
             runCatching { events.trySend(power.currentThermalStatus) }
             for (status in events) {
                 if (!localIncidentEnabled()) break
-                val added = runCatching {
+                runCatching {
                     IncidentArchiveDevice.captureThermal(applicationContext,status,System.currentTimeMillis())
-                }.getOrDefault(0)
-                if (added > 0) showIncidentAlert()
+                }
             }
         } finally {
             runCatching { power.removeThermalStatusListener(listener) }
             events.close()
         }
-    }
-
-    private fun showIncidentAlert() {
-        if (!localIncidentEnabled()) return
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (!manager.areNotificationsEnabled()) return
-        runCatching {
-            val channel = "logger_incidents"
-            manager.createNotificationChannel(NotificationChannel(channel,"Local diagnostic incidents",NotificationManager.IMPORTANCE_DEFAULT))
-            val open = PendingIntent.getActivity(this,2027,Intent(this,MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            manager.notify(2027,Notification.Builder(this,channel)
-                .setSmallIcon(R.drawable.ic_app_notification)
-                .setContentTitle("Diagnostic issue detected")
-                .setContentText("Private evidence saved. Open Logger to review.")
-                .setVisibility(Notification.VISIBILITY_SECRET)
-                .setContentIntent(open).setOnlyAlertOnce(true).setAutoCancel(true).build())
-        }
-    }
-
-    private fun cancelIncidentAlert() {
-        runCatching { getSystemService(NotificationManager::class.java)?.cancel(2027) }
     }
 
     /** Android reports network changes, so nothing has to poll for them. */
@@ -679,16 +650,25 @@ class LogMonitorService : Service() {
     private fun ensureForeground() {
         if (foreground) { ensureLocalIncidentMonitoring(); return }
         val channelId = "logger_monitor"
-        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
-            NotificationChannel(channelId, "MCP ADB local server", NotificationManager.IMPORTANCE_LOW))
+        // The OS still requires this token, as in PBar and NetSpeed. On
+        // Android 13+ without POST_NOTIFICATIONS it stays out of the drawer.
+        getSystemService(NotificationManager::class.java)?.let { manager ->
+            // Remove any old optional alert left by an installed earlier build.
+            runCatching {
+                manager.cancel(2027)
+                manager.deleteNotificationChannel("logger_incidents")
+            }
+            manager.createNotificationChannel(NotificationChannel(
+                channelId, "MCP ADB local server", NotificationManager.IMPORTANCE_LOW))
+        }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_app_notification)
             .setContentTitle("MCP ADB Logger")
-            .setContentText("MCP tunnel active · tap to manage connection")
+            .setContentText("Local service active")
             .setContentIntent(open)
-            .setOngoing(true).build()
+            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).build()
         startForeground(2026, notification)
         foreground = true
         MonitorState.foregroundServiceActive.value = true
@@ -723,7 +703,6 @@ class LogMonitorService : Service() {
         dailyPruneJob?.cancel()
         localIncidentJob?.cancel()
         localIncidentJob = null
-        cancelIncidentAlert()
         stopCapture()
         QuickMcpTunnel.stop()
         tunnelJob?.cancel()

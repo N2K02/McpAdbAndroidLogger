@@ -23,7 +23,6 @@ internal class LocalHealthMonitor(
     private val context:Context,
     private val enabled:()->Boolean,
     private val shell:suspend (String,Long)->String?,
-    private val alert:()->Unit,
 ) {
     private val generation=AtomicLong()
     private val receiver=object:BroadcastReceiver(){
@@ -107,8 +106,7 @@ internal class LocalHealthMonitor(
 
     private fun save(kind:LocalHealthPolicy.Kind,start:Sample,end:Sample,health:JSONObject){
         if(!enabled()||end.wall<start.wall)return
-        val added=IncidentArchiveDevice.captureLocalHealth(context,kind,end.wall,start.wall,health)
-        if(added>0)alert()
+        IncidentArchiveDevice.captureLocalHealth(context,kind,end.wall,start.wall,health)
     }
 
     private suspend fun observe(registered:Boolean){

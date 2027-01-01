@@ -625,7 +625,12 @@ An optional *Local automatic checks* switch uses at most one bounded
 idle shell are available, even offline. Android severe thermal callbacks save
 device-level evidence without guessing an app cause. The logger does not
 establish a connection, add a wake lock, run after Quit, or continuously stream.
-New stored incidents may show a generic private notification if permitted.
+New stored incidents update the in-app Local Issues dashboard and unread badge only.
+Like PBar and NetSpeed, Logger does not declare or request notification permission.
+Android still requires a foreground-service notification object internally; Android 13+
+keeps it out of the notification drawer when permission is unavailable, although the
+system's active-apps task manager can still show it. Older Android releases may display
+the required silent service notification.
 Android may defer or overwrite events; the last successful scan is visible,
 not a promise of complete coverage. No automatic AI invocation or upload.
 
