@@ -17,6 +17,26 @@ class DiagnosticNativeBatchTest {
         if(System.getenv("N2K02_VERIFY_RUST_HOST")=="1")assertTrue(NativeLogRows.available)
         else assumeTrue(NativeLogRows.available)
     }
+    @Test fun thermalPeakParityAndRejection() {
+        requireHost()
+        val random = Random(193)
+        for (n in listOf(1, 16, 128, 2048)) {
+            val input = LongArray(n * 2)
+            val expected = DoubleArray(4)
+            repeat(n) { i ->
+                val kind = random.nextInt(4)
+                val value = random.nextDouble(0.1, 180.0)
+                input[i*2] = kind.toLong()
+                input[i*2+1] = value.toRawBits()
+                expected[kind] = maxOf(expected[kind], value)
+            }
+            assertArrayEquals(LongArray(4) { expected[it].toRawBits() }, NativeLogRows.thermalPeaks(input))
+        }
+        assertNull(NativeLogRows.thermalPeaks(longArrayOf(1, Double.NaN.toRawBits())))
+        assertNull(NativeLogRows.thermalPeaks(longArrayOf(4, 32.0.toRawBits())))
+        assertNull(NativeLogRows.thermalPeaks(LongArray(4098)))
+    }
+
     private fun row(i:Int,time:Long,tag:String,message:String,pid:String,uid:String)=
         LogEvent(i.toLong(),time,uid,pid,"E",tag,message,"synthetic raw only")
     private fun incidentRows(n:Int, markers:Int):List<LogEvent> {

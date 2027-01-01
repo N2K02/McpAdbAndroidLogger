@@ -346,3 +346,5 @@ mod correlation;
 mod battery;
 
 mod pressure;
+
+mod thermal;

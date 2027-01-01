@@ -26,6 +26,16 @@ internal object NativeLogRows {
         }
     }
 
+    @JvmStatic private external fun thermalPeaksNative(rows: LongArray): LongArray?
+    internal fun thermalPeaks(rows: LongArray): LongArray? {
+        if (rows.size !in 2..4096 || rows.size % 2 != 0 || !available) return null
+        return try {
+            thermalPeaksNative(rows)?.takeIf { peaks ->
+                peaks.size == 4 && peaks.all { it == 0L || Double.fromBits(it) in 0.1..180.0 }
+            }
+        } catch (_: LinkageError) { null }
+    }
+
     @JvmStatic private external fun scan(input: String): IntArray?
     @JvmStatic private external fun incidentDueNative(rows:LongArray,wall:Long,elapsed:Long,boot:Long):IntArray?
     internal fun incidentDue(rows:LongArray,now:IncidentClock):IntArray? {

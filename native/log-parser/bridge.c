@@ -165,3 +165,19 @@ JNIEXPORT jlongArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_pressur
     if(result)(*env)->SetLongArrayRegion(env,result,0,count,out);
     return result;
 }
+
+extern int32_t n2k02_thermal_peaks(const int64_t*,size_t,int64_t*);
+JNIEXPORT jlongArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_thermalPeaksNative(
+    JNIEnv *env,jclass clazz,jlongArray rows) {
+    (void)clazz;
+    if(!rows)return NULL;
+    jsize n=(*env)->GetArrayLength(env,rows);
+    if(n<=0||n>4096||n%2!=0)return NULL;
+    jlong values[4096],out[4];
+    (*env)->GetLongArrayRegion(env,rows,0,n,values);
+    if((*env)->ExceptionCheck(env))return NULL;
+    if(n2k02_thermal_peaks((const int64_t*)values,(size_t)n,(int64_t*)out)!=0)return NULL;
+    jlongArray result=(*env)->NewLongArray(env,4);
+    if(result)(*env)->SetLongArrayRegion(env,result,0,4,out);
+    return result;
+}

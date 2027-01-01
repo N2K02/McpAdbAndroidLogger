@@ -49,6 +49,23 @@ class OnDemandSystemDiagnosticsTest {
         assertEquals(0, result.getInt("running_hints"))
     }
 
+    @Test fun sensorStatusCannotOverrideDeviceStatusOrHidePeaksAfterDisplayCap() {
+        val sensor = "Temperature{mValue=49.0, mType=0, mStatus=4}"
+        val lone = OnDemandSystemDiagnostics.parseThermal(sensor)
+        assertTrue(lone.isNull("thermal_status_code"))
+        val input = List(18) { sensor }.joinToString("\n") +
+            "\n  Thermal Status: 1\nTemperature{mValue=75.25, mType=0, mStatus=3}" +
+            "\nTemperature{mValue=39.5, mType=2, mStatus=0}"
+        val result = OnDemandSystemDiagnostics.parseThermal(input)
+        assertEquals(1, result.getInt("thermal_status_code"))
+        assertEquals(16, result.getJSONArray("temperatures").length())
+        assertEquals(20, result.getInt("summarized_sensor_records"))
+        val peaks = result.getJSONObject("snapshot_max_c")
+        assertEquals(75.25, peaks.getDouble("cpu"), 0.0)
+        assertEquals(39.5, peaks.getDouble("battery"), 0.0)
+        assertFalse(peaks.has("gpu"))
+    }
+
     @Test fun thermalReportHasStatusAndLimitedSafeTemperatures() {
         val result = OnDemandSystemDiagnostics.parseThermal("""
             Thermal Status: 3

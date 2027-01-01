@@ -17,7 +17,10 @@ internal object OnDemandSystemDiagnostics {
     internal suspend fun <T> serialized(block: suspend () -> T): T = lock.withLock { block() }
     private const val TIMEOUT_MS = 9_000L
     private val serviceRecord = Regex("""ServiceRecord\{[^\n]{0,220}""")
-    private val thermalStatus = Regex("""(?i)(?:Thermal Status|mStatus|status)\s*[:=]\s*(\d{1,2})""")
+    // A Temperature record has its own mStatus. Only a standalone service
+    // status is evidence of device-wide thermal throttling.
+    private val thermalStatus = Regex("""(?im)^[ \t]*Thermal Status[ \t]*[:=][ \t]*([0-6])[ \t]*\r?$""")
+    private val sensorTypes = listOf("cpu", "gpu", "battery", "skin")
     private val temp = Regex("""(?i)\bTemperature\{[^}]{0,200}\}""")
     private val temperatureType=Regex("""(?i)\b(?:mType|type)\s*=\s*(\d{1,2})\b""")
     private val number = Regex("""(?i)(?:mValue=|value=|temperature=|temp=)\s*(-?\d+(?:\.\d+)?)""")
@@ -280,15 +283,33 @@ internal object OnDemandSystemDiagnostics {
         // inconsistent with a simultaneously warm battery or skin; do not invent replacements.
         val warm=readings.any{(type,value)->type in setOf("skin","battery")&&value>=30.0}
         val rows=JSONArray()
+        val samples = LongArray(readings.size.coerceAtMost(2048) * 2)
+        var count = 0
         var suspect=0
         for((type,value) in readings){
             if(warm&&type in setOf("cpu","gpu")&&value<15.0){suspect++;continue}
+            if (count < samples.size) {
+                samples[count++] = sensorTypes.indexOf(type).toLong()
+                samples[count++] = value.toRawBits()
+            }
             if(rows.length()<16)rows.put(JSONObject().put("type",type).put("temperature_c",value))
+        }
+        val peaks = NativeLogRows.thermalPeaks(samples.copyOf(count)) ?: LongArray(4).also { result ->
+            for (i in 0 until count step 2) {
+                val kind = samples[i].toInt()
+                result[kind] = maxOf(result[kind], samples[i + 1])
+            }
+        }
+        val peakJson = JSONObject()
+        for (i in peaks.indices) if (peaks[i] != 0L) {
+            peakJson.put(sensorTypes[i], Double.fromBits(peaks[i]))
         }
         return JSONObject().put("status", if (!outputUnavailable(output) &&
             (status != null || rows.length() > 0))
             "ok" else "unavailable")
             .put("thermal_status_code", status ?: JSONObject.NULL)
+            .put("snapshot_max_c", peakJson)
+            .put("summarized_sensor_records", count / 2)
             .put("temperatures", rows)
             .put("zero_or_invalid_temperatures_excluded", true)
             .put("suspect_temperature_count", suspect)
