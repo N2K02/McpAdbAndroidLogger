@@ -824,15 +824,15 @@ private fun IncidentArchiveCard(context: android.content.Context) {
             Text(if(enabled)"Incident capture enabled" else "Incident capture disabled",
                 style=MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text("Check crashes while connected (15 min)",Modifier.weight(1f))
+                Text("Local automatic checks (crashes + thermal)",Modifier.weight(1f))
                 Switch(checked=periodic,enabled=enabled,modifier=Modifier.semantics{contentDescription="Periodic incident checks"},onCheckedChange={
                     dev.n2k02.mcplogger.core.IncidentArchiveDevice.setPeriodic(app,it);periodic=it;revision++
                 })
             }
             val status=archiveStatus
-            Text(status?.let{"${it.optInt("count")} / ${it.optInt("capacity")} reports · ${it.optLong("capacity_drops")} drop attempts at capacity"}?:"Archive status unavailable",
+            Text(status?.let{"${it.optInt("unreviewed_count")} unreviewed · ${it.optInt("count")} / ${it.optInt("capacity")} reports · ${it.optLong("capacity_drops")} drop attempts at capacity"}?:"Archive status unavailable",
                 style=MaterialTheme.typography.bodySmall)
-            status?.optLong("last_successful_heartbeat_scan_ms",0)?.takeIf{it>0}?.let{
+            status?.optLong("last_successful_local_scan_ms",0)?.takeIf{it>0}?.let{
                 Text("Last successful crash check: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)),style=MaterialTheme.typography.bodySmall)
             }
             val rows=status?.optJSONArray("reports")
@@ -848,7 +848,7 @@ private fun IncidentArchiveCard(context: android.content.Context) {
                     }
                 }
             }
-            Text("Stored only on this phone. On-demand reads save bounded structured evidence, not raw logs. Optional crash checks reuse the existing active MCP connection, not a new timer or wake lock. Incidents may be missed while disconnected or asleep.",style=MaterialTheme.typography.bodySmall)
+            Text("Stored only on this phone, not raw logs. Automatic checks run locally even without internet while Logger is running: bounded crash/ANR checks at most every 15 minutes with a verified idle shell, plus Android severe thermal events. No wake lock or new connection. Sleep, stopped service or unavailable shell can leave gaps. New saved issues can show a private notification.",style=MaterialTheme.typography.bodySmall)
             Text("Authorized AI can read a whole report and acknowledge its review. The report stays available for 72 hours, then is eligible for cleanup on the next read or maintenance. Unread reports are retained; new reports are not saved when full.",style=MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedButton(onClick={revision++}){Text("Refresh count")}

@@ -47,7 +47,7 @@ internal class IncidentArchive(
             report.optString("kind") !in setOf("java_crash","native_crash","anr","health")||
             !report.optString("signature").matches(Regex("[A-Za-z0-9_.$]{1,150}"))||
             report.optLong("event_at_ms",-1)<0||report.optLong("captured_at_ms",-1)<0)return false
-        if(report.optString("source") !in setOf("existing_logcat_read","opt_in_heartbeat_crash_scan","existing_read_only_device_diagnostics","synthetic_fixture"))return false
+        if(report.optString("source") !in setOf("existing_logcat_read","opt_in_heartbeat_crash_scan","opt_in_local_crash_scan","opt_in_local_thermal","existing_read_only_device_diagnostics","synthetic_fixture"))return false
         if(listOf("event_at_ms","captured_at_ms","matched_context_rows","window_start_ms","window_end_ms").any{key->
             report.has(key)&&((report.opt(key) as? Number)?.toLong()?.let{it>=0}!=true)
         })return false
@@ -59,9 +59,11 @@ internal class IncidentArchive(
         if(report.has("app_attribution")&&report.optString("app_attribution") !in setOf("unknown","system_anr_mentions_installed_package","process_line_matches_uid","unique_uid"))return false
         if(report.has("coverage")&&report.optString("coverage") !in setOf(
             "Bounded retained Logcat; missing evidence may be overwritten or unavailable",
-            "Sequential short snapshots and cumulative Android estimates; null means unavailable."))return false
+            "Sequential short snapshots and cumulative Android estimates; null means unavailable.",
+            "Android thermal status callback; no app attribution."))return false
         if(report.has("cause_note")&&report.optString("cause_note") !in setOf("Observed symptom or exception, not a proven root cause",
-            "CPU sample is not a sustained average. Cumulative energy is not current watts or proof of cause."))return false
+            "CPU sample is not a sustained average. Cumulative energy is not current watts or proof of cause.",
+            "Observed thermal severity, not a proven root cause."))return false
         val health=report.optJSONObject("health")
         if(report.has("health")&&(health==null||!health.keys().asSequence().all{key->
             key in healthFields && if(key=="app_battery_attribution")health.optString(key) in setOf("shared_uid_unknown","not_available_in_bounded_estimates","android_uid_estimate")
@@ -156,6 +158,7 @@ internal class IncidentArchive(
         val idx=if(after==null)0 else sorted.indexOfFirst{it.report.getString("id")==after}.let{require(it>=0);it+1}
         val page=sorted.drop(idx).take(limit.coerceIn(1,25))
         return JSONObject().put("reports",JSONArray(page.map(::metadata))).put("count",s.records.size)
+            .put("unreviewed_count",s.records.count{it.marked==null})
             .put("capacity",cap).put("capacity_drops",s.drops).put("next_cursor",
                 if(idx+page.size<sorted.size)page.last().report.getString("id") else JSONObject.NULL)
             .put("retention","Reviewed reports become deletion-eligible after 72 hours; unread reports are not evicted. Capacity drops new report attempts.")

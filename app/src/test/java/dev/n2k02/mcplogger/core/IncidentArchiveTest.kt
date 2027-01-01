@@ -108,6 +108,21 @@ class IncidentArchiveTest {
         }
     }
 
+    @Test fun localCaptureSourcesAndUnreadCountSurviveReload() {
+        val a=store()
+        val crash=report("local-crash").put("source","opt_in_local_crash_scan")
+        val thermal=report("local-thermal").put("kind","health").put("source","opt_in_local_thermal")
+            .put("signature","device_thermal_severity_3").put("package_name",JSONObject.NULL)
+            .put("health",JSONObject().put("thermal_status_code",3))
+            .put("coverage","Android thermal status callback; no app attribution.")
+            .put("cause_note","Observed thermal severity, not a proven root cause.")
+        assertEquals(2,a.append(listOf(crash,thermal)))
+        assertEquals(0,a.append(listOf(crash,thermal)))
+        assertEquals(2,store().list(25,null).getInt("unreviewed_count"))
+        ack(a,crash)
+        assertEquals(1,store().list(25,null).getInt("unreviewed_count"))
+    }
+
     @Test fun optInScanGateBoundedNoBusyNoReconnectNoRollback() {
         val g=IncidentScanGate()
         assertFalse(g.permit(0,false,true,false,false))

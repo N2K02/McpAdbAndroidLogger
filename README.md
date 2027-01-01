@@ -207,7 +207,7 @@ never log text.
 
 **Audits** is the second root destination. The app-private audit journal
 remains available locally, but MCP agents cannot request audit history.
-Remote Android diagnostics are on demand; no broad background capture, streaming or arbitrary shell access. Optional locally enabled structured incident retention can reuse an existing active verified heartbeat for one narrow crash/ANR scan every 15 minutes at most. See
+Remote Android diagnostics are on demand; no broad background capture, streaming or arbitrary shell access. Optional locally enabled structured incident retention performs one narrow local crash/ANR scan every 15 minutes at most while the existing service and verified idle shell are available, independent of the remote relay. See
 [Diagnostic MCP tools](docs/DIAGNOSTIC_LOGCAT.md).
 
 ## Shizuku access and persistent background MCP
@@ -614,11 +614,14 @@ Existing manual/authenticated Logcat reads save only bounded structured crash/AN
 markers, verified attribution where possible, allowed exception class and up to
 three app-frame method/line identifiers, never raw messages, traces, tokens or
 private paths. Missing root cause or package attribution stays unknown.
-An optional *Check crashes while connected* switch uses at most one bounded
-15-minute crash/ANR scan on the already running authenticated heartbeat and
-verified idle shell. The logger does not establish a connection, add a wake lock,
-run after Quit, or continuously stream. Android may defer or overwrite events;
-the last successful scan is visible, not a promise of complete coverage.
+An optional *Local automatic checks* switch uses at most one bounded
+15-minute crash/ANR scan while the existing foreground service and verified
+idle shell are available, even offline. Android severe thermal callbacks save
+device-level evidence without guessing an app cause. The logger does not
+establish a connection, add a wake lock, run after Quit, or continuously stream.
+New stored incidents may show a generic private notification if permitted.
+Android may defer or overwrite events; the last successful scan is visible,
+not a promise of complete coverage. No automatic AI invocation or upload.
 
 The no-backup private atomic journal has 64 report/256 KiB bounds. A full
 archive rejects new reports and reports drop attempts, never evicts unread

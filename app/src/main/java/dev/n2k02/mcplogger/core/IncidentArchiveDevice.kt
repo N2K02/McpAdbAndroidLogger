@@ -5,6 +5,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.AtomicFile
 import org.json.JSONObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import dev.n2k02.mcplogger.adb.AdbRecoverySettings
 import java.io.File
 
 /** One per installation, Android no-backup private directory; no caller path. */
@@ -13,14 +16,21 @@ internal object IncidentArchiveDevice {
     private const val ENABLED="enabled"
     private const val PERIODIC="heartbeat_crash_checks"
     private var instance:IncidentArchive?=null
+    private val revision=MutableStateFlow(0L)
+    val changes=revision.asStateFlow()
     private fun prefs(c:Context)=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
     fun enabled(c:Context)=prefs(c).getBoolean(ENABLED,false)
     fun periodic(c:Context)=enabled(c)&&prefs(c).getBoolean(PERIODIC,false)
     @Synchronized fun setEnabled(c:Context,value:Boolean){
         prefs(c).edit().putBoolean(ENABLED,value).apply()
-        if(!value)prefs(c).edit().putBoolean(PERIODIC,false).apply()
+        if(!value)prefs(c).edit().putBoolean(PERIODIC,false).remove("thermal_peak").apply()
+        revision.value++
     }
-    @Synchronized fun setPeriodic(c:Context,value:Boolean){prefs(c).edit().putBoolean(PERIODIC,value).apply()}
+    @Synchronized fun setPeriodic(c:Context,value:Boolean){
+        val edit=prefs(c).edit().putBoolean(PERIODIC,value&&enabled(c))
+        if(!value)edit.remove("thermal_peak")
+        edit.apply();revision.value++
+    }
     @Synchronized fun store(context:Context):IncidentArchive {
         instance?.let{return it}
         val app=context.applicationContext
@@ -56,29 +66,53 @@ internal object IncidentArchiveDevice {
     }
     fun lastScan(c:Context):Any = prefs(c).getLong("heartbeat_cursor_ms",0).takeIf{it>0}?:JSONObject.NULL
     fun status(c:Context)=store(c).list(5,null).put("capture_enabled",enabled(c)).put("heartbeat_checks_enabled",periodic(c))
+        .put("local_checks_enabled",periodic(c)).put("last_successful_local_scan_ms",lastScan(c))
         .put("last_successful_heartbeat_scan_ms",lastScan(c))
-    fun capture(c:Context,rows:List<LogEvent>,uids:Map<String,String>,now:Long,source:String){
-        if(!enabled(c))return
-        // Check opt-in again before persistence, including after user disables during capture.
+    private fun automaticAllowed(c:Context)=periodic(c)&&
+        !LogMonitorService.quitLifecycle.quitting&&!AdbRecoverySettings.manuallyQuit(c)
+
+    fun capture(c:Context,rows:List<LogEvent>,uids:Map<String,String>,now:Long,source:String):Int {
+        if(!enabled(c))return 0
+        val automatic=source=="opt_in_local_crash_scan"||source=="opt_in_heartbeat_crash_scan"
         val previous=prefs(c).getLong("heartbeat_cursor_ms",0)
-        val latestWindow=if(source=="opt_in_heartbeat_crash_scan"&&previous in 1..now)
+        val latestWindow=if(automatic&&previous in 1..now)
             (previous-120_000L).coerceAtLeast(0) else 0L
         val reports=IncidentEvidence.collect(rows,uids,now,source).filter{it.optLong("event_at_ms")>=latestWindow}
-        synchronized(this) {
-            if(!enabled(c)||(source=="opt_in_heartbeat_crash_scan"&&!periodic(c)))return
-            if(reports.isNotEmpty()){
-                val added=store(c).append(reports)
-                android.util.Log.i("LoggerIncident","Structured incident capture: candidates=${reports.size}, stored=$added")
-            }
-            if(source=="opt_in_heartbeat_crash_scan")prefs(c).edit().putLong("heartbeat_cursor_ms",now).apply()
+        return synchronized(this) {
+            if(!enabled(c)||(automatic&&!automaticAllowed(c)))return@synchronized 0
+            val added=if(reports.isNotEmpty())store(c).append(reports) else 0
+            if(added>0)android.util.Log.i("LoggerIncident","Structured incident capture: candidates=${reports.size}, stored=$added")
+            if(automatic)prefs(c).edit().putLong("heartbeat_cursor_ms",now).apply()
+            added
         }
     }
+
+    @Synchronized fun captureThermal(c:Context,status:Int,now:Long):Int {
+        if(!automaticAllowed(c))return 0
+        val p=prefs(c)
+        val decision=ThermalIncidentPolicy.decide(p.getInt("thermal_peak",0),status,
+            p.getLong("thermal_last_event_ms",0),now)
+        if(decision==null)return 0
+        val added=if(decision.report)store(c).append(listOf(JSONObject()
+            .put("id",IncidentEvidence.digest("device_thermal|$status|$now"))
+            .put("kind","health").put("event_at_ms",now).put("captured_at_ms",now)
+            .put("signature","device_thermal_severity_$status").put("package_name",JSONObject.NULL)
+            .put("app_attribution","unknown").put("source","opt_in_local_thermal")
+            .put("health",JSONObject().put("thermal_status_code",status))
+            .put("coverage","Android thermal status callback; no app attribution.")
+            .put("cause_note","Observed thermal severity, not a proven root cause."))) else 0
+        val edit=p.edit().putInt("thermal_peak",decision.peak)
+        if(decision.report)edit.putLong("thermal_last_event_ms",now)
+        edit.apply()
+        return added
+    }
+
     @Synchronized fun appendHealth(c:Context,report:JSONObject):Int =
         if(enabled(c))store(c).append(listOf(report)) else 0
 }
 
-/** No independent timer. Existing heartbeat may permit one narrow read per
- * 15 min while verified and idle. Skipped intervals are not claimed captured. */
+/** One narrow local read per 15 min while verified and idle.
+ * No connection establishment or wake lock; skipped intervals are not claimed captured. */
 internal class IncidentScanGate {
     private var last:Long?=null
     @Synchronized fun permit(now:Long,enabled:Boolean,connected:Boolean,busy:Boolean,quitting:Boolean):Boolean{
@@ -86,13 +120,14 @@ internal class IncidentScanGate {
         val earlier=last
         if(earlier!=null){
             if(now<earlier){last=now;return false}
-            if(now-earlier<15*60_000L)return false
+            if(now-earlier<INTERVAL_MS)return false
         }
         last=now;return true
     }
     companion object {
+        const val INTERVAL_MS=15*60_000L
         internal fun attemptAllowed(previous:Long,now:Long)=now>0 &&
-            (previous<=0 || now>=previous && now-previous>=15*60_000L)
+            (previous<=0 || now>=previous && now-previous>=INTERVAL_MS)
         // Filter system/event ANR rows first then crash-only context. Strictly fixed,
         // bounded output, no caller interpolation or system clearing.
         const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b crash -v uid -v epoch -d -t 300"
