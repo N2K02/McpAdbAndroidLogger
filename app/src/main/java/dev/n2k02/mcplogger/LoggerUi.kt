@@ -91,6 +91,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                                 Page.MCP_AUDITS -> Icons.Rounded.ManageSearch
                                 Page.LOGS -> Icons.Rounded.Terminal
                                 Page.LOCAL_ISSUES -> Icons.Rounded.ReportProblem
+                                Page.DEPLOYMENTS -> Icons.Rounded.Download
                                 Page.UPDATES -> Icons.Rounded.SystemUpdate
                             }, null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
@@ -161,6 +162,8 @@ fun LoggerApp(onQuit: () -> Unit) {
                         Icons.Rounded.ReportProblem) { navigateTo(Page.LOCAL_ISSUES) }
                 }
                 N2K02SettingsGroup("App") {
+                    SettingsRow("Experimental deployments", "APK update history and automatic test deployment", Icons.Rounded.Download) { navigateTo(Page.DEPLOYMENTS) }
+                    N2K02SettingsDivider()
                     N2K02SettingsRow(title = "About & updates",
                         subtitle = "Stable and experimental APK updates", icon = Icons.Rounded.SystemUpdate,
                         onClick = { navigateTo(Page.UPDATES) }, trailing = { N2K02UpdateBadge(status) })
@@ -173,6 +176,7 @@ fun LoggerApp(onQuit: () -> Unit) {
             Page.MCP_AUDITS -> McpAuditsScreen(Modifier.padding(padding))
             Page.LOGS -> LogsPage(Modifier.padding(padding)) { navigateTo(Page.LOCAL_ISSUES) }
             Page.LOCAL_ISSUES -> LocalIssuesScreen(Modifier.padding(padding))
+            Page.DEPLOYMENTS -> DeploymentSettingsPage(Modifier.padding(padding))
             Page.UPDATES -> {
                 val experiment by LiveUpdater.experimentalEnabled.collectAsState()
                 N2K02UpdatePage(

@@ -673,6 +673,7 @@ class LogMonitorService : Service() {
         startForeground(2026, notification)
         foreground = true
         MonitorState.foregroundServiceActive.value = true
+        scope.launch { ExperimentalDeployments.runLoop(applicationContext) }
         ensureLocalIncidentMonitoring()
     }
 
@@ -697,6 +698,7 @@ class LogMonitorService : Service() {
         job = null
     }
     override fun onDestroy() {
+        ExperimentalDeployments.cancelTransfer()
         networkCallback?.let { callback ->
             runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback) }
         }
