@@ -33,7 +33,7 @@ class McpAllToolsRegressionTest {
         }
         if (tool in LocalMcpProtocol.deploymentTools) {
             args.put("device_id", "synthetic-device")
-            if (tool == "queue_experimental_update") args.put("package_name", "com.aidx.app")
+            if (tool == "queue_experimental_update") args.put("apk_url", "https://github.com/N2K02/AIDX/releases/download/experimental-pr-6-run-98/AIDX.apk")
         }
         if (tool == "search_logs") args.put("query", "AndroidRuntime")
         if (tool == "get_surfaceflinger_activity" ||
