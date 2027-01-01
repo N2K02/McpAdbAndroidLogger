@@ -5,7 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/** All 29 public MCP tools must remain invocable and return valid JSON-RPC. */
+/** All 33 public MCP tools must remain invocable and return valid JSON-RPC. */
 class McpAllToolsRegressionTest {
     private val app = "dev.n2k02.mcplogger"
     private val appTools = setOf("get_app_runtime", "get_app_ops",
@@ -25,6 +25,12 @@ class McpAllToolsRegressionTest {
         val args = JSONObject()
         if (tool in appTools || tool == "get_frame_timing" || tool == "get_decoder_surface_profile")
             args.put("package_name", app)
+        if(tool in LocalMcpProtocol.incidentTools){
+            args.put("device_id","synthetic-device")
+            if(tool=="read_incident_report"||tool=="ack_incident_review")args.put("report_id","a".repeat(64))
+            if(tool=="ack_incident_review")args.put("review_receipt","r".repeat(40))
+            if(tool=="capture_health_incident")args.put("package_name",app)
+        }
         if (tool == "search_logs") args.put("query", "AndroidRuntime")
         if (tool == "get_surfaceflinger_activity" ||
             tool == "get_surfaceflinger_perfetto") args.put("duration_seconds", 3)
@@ -35,13 +41,15 @@ class McpAllToolsRegressionTest {
 
     @Test fun allAdvertisedToolsHaveDispatchCoverage() {
         val catalog = LocalMcpProtocol.builtInToolNames()
-        assertEquals(29, catalog.size)
-        assertEquals(29, catalog.distinct().size)
+        assertEquals(33, catalog.size)
+        assertEquals(33, catalog.distinct().size)
         catalog.forEach { tool ->
             val result = LocalMcpProtocol.execute(request(tool),
                 logsReader = { emptyList() },
                 appsReader = { listOf(app) },
                 captureReader = { emptyList() },
+                deviceIdentity=JSONObject().put("device_id","synthetic-device"),
+                incidentReader={name,_ -> assertTrue(name in LocalMcpProtocol.incidentTools);JSONObject().put("status","ok")},
                 performanceReader = { name, _ ->
                     assertTrue("Unexpected diagnostic dispatcher: $name", name in performanceTools)
                     JSONObject().put("status", "ok")

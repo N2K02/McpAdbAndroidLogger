@@ -1,0 +1,82 @@
+package dev.n2k02.mcplogger.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class IncidentEvidenceTest {
+    private val t=1_800_000_000_000L
+    private fun row(offset:Long,tag:String,msg:String,pid:String="123",uid:String="10100")=
+        LogEvent(offset,t+offset,uid,pid,"E",tag,msg,"private raw $msg")
+    @Test fun groupsActualMarkersAndRetainsOnlySafeClassFrames(){
+        val rows=listOf(row(1,"AndroidRuntime","FATAL EXCEPTION: main"),row(2,"AndroidRuntime","Process: com.example.app, PID: 123"),
+            row(3,"AndroidRuntime","java.lang.IllegalStateException: token=secret123"),
+            row(4,"AndroidRuntime","    at com.example.app.Main.run(Main.kt:42)"),
+            row(5,"AndroidRuntime","java.lang.OutOfMemoryError: other process",pid="987"),
+            row(6000,"AndroidRuntime","FATAL EXCEPTION: worker"),row(6001,"AndroidRuntime","Process: com.example.app, PID: 123"),
+            row(6002,"AndroidRuntime","java.lang.NullPointerException: person@example.com"))
+        val p=IncidentEvidence.collect(rows,mapOf("com.example.app" to "10100"),t+7000,"synthetic")
+        assertEquals(2,p.size)
+        assertEquals(setOf("java.lang.IllegalStateException","java.lang.NullPointerException"),p.map{it.getString("signature")}.toSet())
+        assertEquals("com.example.app.Main.run:42",p.last().getJSONArray("app_frames").getString(0))
+        var journal:String?=null
+        val a=IncidentArchive({journal},{journal=it},{IncidentClock(t+7000,1000,1)})
+        val durable=IncidentEvidence.collect(rows,mapOf("com.example.app" to "10100"),t+7000,"existing_logcat_read")
+        assertEquals(2,a.append(durable))
+        assertEquals(2,a.list(10,null).getInt("count"))
+        val text=p.toString()
+        assertFalse(text.contains("secret123"));assertFalse(text.contains("person@example.com"));assertFalse(text.contains("private raw"))
+        assertFalse(text.contains("OutOfMemoryError"))
+    }
+    @Test fun unknownUidAndFakeTagNotAttributed(){
+        val p=IncidentEvidence.collect(listOf(row(1,"Fake","FATAL EXCEPTION"),row(2,"AndroidRuntime","FATAL EXCEPTION: main",uid="999"),row(3,"AndroidRuntime","Process: com.example.app, PID: 123",uid="999")),
+            mapOf("com.example.app" to "10100"),t+10,"synthetic")
+        assertEquals(1,p.size);assertTrue(p.single().isNull("package_name"))
+    }
+    @Test fun AndroidNamedUidsAndNumericAliasesGroupWithoutFalseAttribution(){
+        val rows=listOf(LogFoxParser.parse("1800000000.001 shell 123 123 E AndroidRuntime: FATAL EXCEPTION: main")!!,
+            LogFoxParser.parse("1800000000.002 2000 123 123 E AndroidRuntime: java.lang.IllegalStateException: private")!!,
+            row(10,"AndroidRuntime","FATAL EXCEPTION: main",uid="u0_a100"),
+            row(11,"AndroidRuntime","Process: com.example.app, PID: 123",uid="10100"),
+            row(12,"AndroidRuntime","java.lang.NullPointerException: private",uid="u0_a100"),
+            row(30,"AndroidRuntime","FATAL EXCEPTION: main",uid="u0_i12"),
+            row(31,"AndroidRuntime","Process: com.example.app, PID: 123",uid="u0_i12"),
+            row(40,"ActivityManager","ANR in com.example.app",uid="system"),
+            row(50,"AndroidRuntime","FATAL EXCEPTION: main",uid="untrusted-secret"))
+        val p=IncidentEvidence.collect(rows,mapOf("com.example.app" to "10100"),t+60,"existing_logcat_read")
+        assertEquals(4,p.size)
+        assertTrue(p.last().isNull("package_name"))
+        assertEquals("java.lang.IllegalStateException",p.last().getString("signature"))
+        assertEquals("com.example.app",p[2].getString("package_name"))
+        assertTrue(p[1].isNull("package_name"))
+        assertEquals("com.example.app",p[0].getString("package_name"))
+        assertEquals("110100",IncidentEvidence.uidIdentity("u1_a100"))
+        assertEquals("0",IncidentEvidence.uidIdentity("root"))
+        assertNull(IncidentEvidence.uidIdentity("u0_a12345"))
+        var journal:String?=null
+        val a=IncidentArchive({journal},{journal=it},{IncidentClock(t+60,100,1)})
+        assertEquals(4,a.append(p))
+        assertFalse(journal!!.contains("private"));assertFalse(journal!!.contains("u0_i12"))
+    }
+    @Test fun nativeAndAnrMarkersAndDuplicateAnr(){
+        val p=IncidentEvidence.collect(listOf(row(1,"libc","Fatal signal 11 (SIGSEGV)"),
+            row(10,"ActivityManager","ANR in com.example.app",uid="1000"),
+            row(11,"am_anr","[0,123,com.example.app,0,private reason]",uid="1000")),mapOf("com.example.app" to "10100"),t+20,"synthetic")
+        assertEquals(setOf("native_crash","anr"),p.map{it.getString("kind")}.toSet())
+        assertEquals(2,p.size);assertFalse(p.toString().contains("private reason"))
+    }
+    @Test fun healthOnlySelectedUidNoOtherAppOrRawSecrets(){
+        val power=JSONArray().put(JSONObject().put("uid",10100).put("estimated_mah_since_charge",3.5).put("package_or_uid","com.example.app"))
+            .put(JSONObject().put("uid",10500).put("estimated_mah_since_charge",42).put("package_or_uid","private.other.app"))
+        val metrics=mapOf("get_battery_diagnostics" to JSONObject().put("estimated_power_since_charge",power),
+            "get_cpu_usage" to JSONObject().put("processes",JSONArray().put(JSONObject().put("process","com.example.app").put("cpu_percent",12.0))))
+        val h=IncidentEvidence.health("com.example.app","10100",true,t,t-100,metrics)
+        assertEquals(3.5,h.getJSONObject("health").getDouble("app_estimated_mah_since_charge"),0.001)
+        assertFalse(h.toString().contains("private.other.app"))
+        var journal:String?=null
+        val a=IncidentArchive({journal},{journal=it},{IncidentClock(t,1000,1)})
+        assertEquals(1,a.append(listOf(h)))
+        assertTrue(IncidentEvidence.health("com.example.app","10100",false,t,t-100,metrics).getJSONObject("health").isNull("app_estimated_mah_since_charge"))
+    }
+}

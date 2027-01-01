@@ -24,6 +24,26 @@ class ReliabilityContracts(unittest.TestCase):
         with self.assertRaises(AssertionError):
             smoke.layout(tree, "Home", 1000, 1800)
 
+    def test_navigation_ignores_system_home_header_and_foreign_controls(self):
+        package = "dev.n2k02.mcplogger"
+        header = node("Home", (20, 40, 120, 100))
+        header.set("package", package)
+        target = node("Home", (10, 1550, 150, 1600))
+        target.set("package", package)
+        target.set("enabled", "true")
+        system = node("Home", (450, 1710, 550, 1790))
+        system.set("package", "com.android.systemui")
+        system.set("enabled", "true")
+        tree = [header, target, system]
+        self.assertIs(smoke.navigation_node(tree, "Home", package, 1000, 1800), target)
+        self.assertIsNone(smoke.navigation_node([header, system], "Home", package, 1000, 1800))
+        duplicate = node("Home", (160, 1550, 300, 1600))
+        duplicate.set("package", package)
+        duplicate.set("enabled", "true")
+        self.assertIsNone(smoke.navigation_node(tree + [duplicate], "Home", package, 1000, 1800))
+        target.set("enabled", "false")
+        self.assertIsNone(smoke.navigation_node(tree, "Home", package, 1000, 1800))
+
     def test_service_record_requires_active_record_not_history(self):
         pkg = "dev.n2k02.mcplogger"
         record = "  * ServiceRecord{abc u0 dev.n2k02.mcplogger/.core.LogMonitorService}"

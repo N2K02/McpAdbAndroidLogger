@@ -45,11 +45,11 @@ class HomeTabNavigationTest {
         assertEquals(listOf(0), HomeTabHistory.back(emptyList()))
     }
 
-    @Test fun homeHasOneManualDashboardWithoutPerformanceOrConnectionTabs() {
+    @Test fun homeHasOneDashboardWithoutManualLogcatOrPerformanceTabs() {
         val homePath = "app/src/main/java/dev/n2k02/mcplogger/HomeDashboard.kt"
         val home = listOf(File(homePath), File("../$homePath"))
             .first { it.isFile }.readText()
-        assertTrue(home.contains("Manual Logcat (Today)"))
+        assertFalse(home.contains("Manual Logcat (Today)"))
         assertTrue(home.contains("MCP activity"))
         assertTrue(home.contains("MCP Logcat reads"))
         assertFalse(home.contains("HomeTab.PERFORMANCE"))

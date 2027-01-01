@@ -3,9 +3,6 @@ package dev.n2k02.mcplogger.core
 import org.junit.Assert.*
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import org.junit.Test
 
 class StableMcpRelayTest {
@@ -48,25 +45,40 @@ class StableMcpRelayTest {
         assertEquals(url, decoded.getString("mcpUrl"))
         assertEquals("Téléphone 📱", decoded.getString("device_name"))
         assertTrue(decoded.getBoolean("shared"))
-        val connection = RecordingConnection()
-        StableMcpRelay.writeRegistration(connection, bytes)
-        assertEquals(bytes.size, connection.length)
-        assertArrayEquals(bytes, connection.output.toByteArray())
-        assertEquals("POST", connection.requestMethod)
-        assertEquals("application/json; charset=utf-8", connection.getRequestProperty("Content-Type"))
+        val request = StableMcpRelay.registrationRequest(
+            "https://fixture.account.workers.dev/mcp", key, bytes)
+        assertFalse(request.toString().contains(key))
+        assertFalse(request.toString().contains("fixture.account.workers.dev"))
+        assertFalse(request.toString().contains("Téléphone"))
         assertNull(StableMcpRelay.identityFailure(id, key))
         assertNotNull(StableMcpRelay.identityFailure("invalid", key))
         assertNotNull(StableMcpRelay.identityFailure(id, "bad-secret"))
     }
 
-    private class RecordingConnection : HttpURLConnection(URL("https://unit-test.invalid/register")) {
-        val output = ByteArrayOutputStream()
-        var length = -1
-        override fun setFixedLengthStreamingMode(contentLength: Int) { length = contentLength }
-        override fun getOutputStream() = output
-        override fun connect() = Unit
-        override fun disconnect() = Unit
-        override fun usingProxy() = false
+    @Test fun typedRegistrationRequestAndReplyKeepExistingCaps() {
+        val worker = "https://fixture.account.workers.dev/mcp"
+        val key = "a".repeat(32)
+        assertNotNull(StableMcpRelay.registrationRequest(worker, key, byteArrayOf()))
+        for (bad in listOf("http://fixture.account.workers.dev/mcp",
+            "https://fixture.account.workers.dev.evil.test/mcp")) {
+            try {
+                StableMcpRelay.registrationRequest(bad, key, byteArrayOf())
+                fail("Untrusted endpoint accepted")
+            } catch (_: IllegalArgumentException) { }
+        }
+        try {
+            StableMcpRelay.registrationRequest(worker, key, ByteArray(2049))
+            fail("Oversized request accepted")
+        } catch (_: IllegalArgumentException) { }
+        assertTrue(StableMcpRelay.decodeRegistration("{\"ok\":true}".toByteArray()).optBoolean("ok"))
+        try {
+            StableMcpRelay.decodeRegistration(("{\"x\":\"" + "a".repeat(512) + "\"}").toByteArray())
+            fail("Oversize response accepted")
+        } catch (_: IllegalArgumentException) { }
+        try {
+            StableMcpRelay.decodeRegistration(byteArrayOf(0xC3.toByte(), 0x28))
+            fail("Malformed UTF-8 accepted")
+        } catch (_: java.nio.charset.CharacterCodingException) { }
     }
 
     @Test fun tunnelHostnameMatchesWorkerContract() {
@@ -77,6 +89,8 @@ class StableMcpRelayTest {
         assertFalse(QuickMcpTunnel.validHostname("a".repeat(64) + ".trycloudflare.com"))
         assertFalse(QuickMcpTunnel.validHostname("foo.trycloudflare.com.evil.test"))
         assertFalse(QuickMcpTunnel.validHostname(".trycloudflare.com"))
+        assertNotNull(QuickMcpTunnel.healthRequest("foo.bar.trycloudflare.com"))
+        assertNull(QuickMcpTunnel.healthRequest("foo.trycloudflare.com.evil.test"))
     }
 
 }

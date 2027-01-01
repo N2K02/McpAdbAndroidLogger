@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -29,6 +30,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -130,7 +134,7 @@ private fun AppPickerDialog(apps: List<InstalledApp>, selected: String,
 
 /** Android Logcat snapshot viewer; no automatic collection while idle. */
 @Composable
-internal fun LogcatScreen(modifier: Modifier = Modifier) {
+internal fun LogcatScreen(modifier: Modifier = Modifier, onIssues: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val logs by MonitorState.logs.collectAsState()
@@ -617,6 +621,7 @@ internal fun LogcatScreen(modifier: Modifier = Modifier) {
             LogcatTab.STORAGE -> {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     .padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    IncidentArchiveCard(context, onIssues)
                     Text("Today’s private Logcat cache", style = MaterialTheme.typography.titleMedium)
                     ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(16.dp),
@@ -626,7 +631,7 @@ internal fun LogcatScreen(modifier: Modifier = Modifier) {
                             Text("Auto reset at local midnight (00:00)")
                             Text("Read cycles today: " + stats.scanCycles)
                             Text("Older cached logs are pruned while the service runs. " +
-                                "No background Logcat collection or automatic device-wide clearing.",
+                                "No broad background Logcat collection or automatic device-wide clearing.",
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -787,4 +792,65 @@ private fun LogcatEntryCard(event: LogEvent, onCopy: () -> Unit) {
     }
     HorizontalDivider(thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f))
+}
+
+
+/** Local opt-in only. No remote tool can enable retention or background checks. */
+@Composable
+private fun IncidentArchiveCard(context: android.content.Context, onIssues: () -> Unit) {
+    val app=context.applicationContext
+    val scope=rememberCoroutineScope()
+    var enabled by remember { mutableStateOf(dev.n2k02.mcplogger.core.IncidentArchiveDevice.enabled(app)) }
+    var periodic by remember { mutableStateOf(dev.n2k02.mcplogger.core.IncidentArchiveDevice.periodic(app)) }
+    var revision by remember { mutableStateOf(0) }
+    var clear by remember { mutableStateOf(false) }
+    val archiveStatus by produceState<org.json.JSONObject?>(initialValue=null,key1=revision,key2=enabled) {
+        value=withContext(Dispatchers.IO){
+            runCatching { dev.n2k02.mcplogger.core.IncidentArchiveDevice.status(app) }.getOrNull()
+        }
+    }
+    ElevatedCard(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp)){
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Private incident reports",style=MaterialTheme.typography.titleSmall)
+            Row(Modifier.fillMaxWidth().toggleable(value=enabled,role=Role.Switch,onValueChange={
+                    dev.n2k02.mcplogger.core.IncidentArchiveDevice.setEnabled(app,it)
+                    enabled=dev.n2k02.mcplogger.core.IncidentArchiveDevice.enabled(app)
+                    periodic=dev.n2k02.mcplogger.core.IncidentArchiveDevice.periodic(app);revision++
+                }).semantics{contentDescription="Save incident reports"},
+                verticalAlignment=Alignment.CenterVertically){
+                Text("Save structured crash and health evidence",Modifier.weight(1f))
+                Switch(checked=enabled,onCheckedChange=null)
+            }
+            Text(if(enabled)"Incident capture enabled" else "Incident capture disabled",
+                style=MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text("Local automatic checks (crashes + thermal)",Modifier.weight(1f))
+                Switch(checked=periodic,enabled=enabled,modifier=Modifier.semantics{contentDescription="Periodic incident checks"},onCheckedChange={
+                    dev.n2k02.mcplogger.core.IncidentArchiveDevice.setPeriodic(app,it);periodic=it;revision++
+                })
+            }
+            val status=archiveStatus
+            Text(status?.let{"${it.optInt("unreviewed_count")} unreviewed · ${it.optInt("count")} / ${it.optInt("capacity")} reports · ${it.optLong("capacity_drops")} drop attempts at capacity"}?:"Archive status unavailable",
+                style=MaterialTheme.typography.bodySmall)
+            status?.optLong("last_successful_local_scan_ms",0)?.takeIf{it>0}?.let{
+                Text("Last successful crash check: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)),style=MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick=onIssues,modifier=Modifier.fillMaxWidth()){
+                Icon(Icons.Rounded.ReportProblem,null,modifier=Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Open Local issues")
+            }
+            Text("Stored only on this phone, not raw logs. Automatic checks run locally even without internet while Logger is running: bounded crash/ANR checks at most every 15 minutes with a verified idle shell, plus Android severe thermal events. No wake lock or new connection. Sleep, stopped service or unavailable shell can leave gaps. New saved issues can show a private notification.",style=MaterialTheme.typography.bodySmall)
+            Text("Authorized AI can read a whole report and acknowledge its review. The report stays available for 72 hours, then is eligible for cleanup on the next read or maintenance. Unread reports are retained; new reports are not saved when full.",style=MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedButton(onClick={revision++}){Text("Refresh count")}
+                OutlinedButton(onClick={clear=true}){Text("Delete archive")}
+            }
+        }
+    }
+    if(clear) AlertDialog(onDismissRequest={clear=false},title={Text("Delete all private incident reports?")},
+        text={Text("This only deletes this app's saved incident reports, including unread reports. It never clears Android Logcat.")},
+        confirmButton={TextButton(onClick={
+            clear=false;scope.launch { withContext(Dispatchers.IO){runCatching{dev.n2k02.mcplogger.core.IncidentArchiveDevice.store(app).clearOwned()}};revision++ }
+        }){Text("Delete reports")}},dismissButton={TextButton(onClick={clear=false}){Text("Cancel")}})
 }

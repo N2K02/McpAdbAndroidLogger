@@ -1,3 +1,8 @@
+import java.security.MessageDigest
+
+import java.io.File
+import org.gradle.api.tasks.testing.Test
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -6,7 +11,12 @@ val appVersion = (findProperty("appVersion") as String?) ?: "1.0"
 require(Regex("""\d+\.\d""").matches(appVersion))
 val versionNumber = (findProperty("appVersionCode") as String?)?.toIntOrNull()
     ?: appVersion.split(".").let { it[0].toInt() * 10 + it[1].toInt() }
+val rustJniDir = layout.buildDirectory.dir("generated/rustLogJniLibs")
 android {
+    ndkVersion = "28.2.13676358"
+    // AGP 9.5 sourceSets requires a concrete directory; merge tasks depend
+    // explicitly on the native generator below.
+    sourceSets.getByName("main").jniLibs.srcDir(rustJniDir.get().asFile)
     namespace = "dev.n2k02.mcplogger"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
@@ -22,6 +32,7 @@ android {
             useLegacyPackaging = true
             keepDebugSymbols += "**/libcloudflared.so"
             keepDebugSymbols += "**/libtraceprocessor.so"
+            keepDebugSymbols += "**/libadb_frame_scan.so"
         }
     }
     compileOptions {
@@ -39,8 +50,9 @@ android {
 }
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.52")
-    implementation("dev.n2k02:adb-core:0.1.11")
+    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
+    implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
@@ -61,7 +73,7 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.52", "adb-core" to "0.1.11")
+        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
         check(found == approved) {
             "Shared N2K02 libraries must be pinned to approved versions: $approved (found $found)"
         }
@@ -95,6 +107,124 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
         }
     }
 }
+// Keep Cargo output isolated in this app's Gradle build directory. The native
+// component is required in CI packaging; unsupported runtime ABIs still use Kotlin.
+val rustSources = rootProject.fileTree("native/log-parser") { exclude("target/**") }
+val rustScript = rootProject.file(".github/scripts/build-log-parser.sh")
+val rustNdkDirectory = androidComponents.sdkComponents.ndkDirectory
+val buildRustLogParser = tasks.register<Exec>("buildRustLogParser") {
+    inputs.files(rustSources, rustScript)
+    inputs.property("rustToolchain", "1.101.0")
+    inputs.property("ndkVersion", "28.2.13676358")
+    outputs.dir(rustJniDir)
+    doFirst {
+        commandLine("bash", rustScript.absolutePath, "android",
+            rustJniDir.get().asFile.absolutePath,
+            layout.buildDirectory.dir("rustLogCargo").get().asFile.absolutePath,
+            rustNdkDirectory.get().asFile.absolutePath)
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name.endsWith("JniLibFolders") ||
+        it.name.endsWith("NativeLibs") }.configureEach { dependsOn(buildRustLogParser) }
+
+// Verified host JNI build in CI. Local JVM-only tests still exercise Kotlin
+// fallback and offset validation if the optional host JNI library is absent.
+if (providers.environmentVariable("N2K02_VERIFY_RUST_HOST").orNull == "1") {
+    tasks.withType<Test>().configureEach {
+        val hostNativePath = rootProject.layout.buildDirectory.dir("rust-log-host").get().asFile.absolutePath
+        systemProperty("java.library.path", hostNativePath + File.pathSeparator + System.getProperty("java.library.path"))
+        testLogging { showStandardStreams = true }
+    }
+}
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedLibraries, verifyComposeMaterial3RuntimeAbi)
 }
+
+// Set these only from the exact independently verified shared ARNE package.
+val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
+val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == networkCoreChecksum) { "ARNE AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.distinct()
+            check(versions == listOf(networkCoreVersion)) { "$name must resolve the verified ARNE version: $versions" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
+
+val verifyAdbCoreArtifact = tasks.register("verifyAdbCoreArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == "278275a8e5525a84398c7fbde8a5e169d9b14776c8625bd67725bb6d37c137c1") { "ADB Core AAR checksum mismatch" }
+        logger.lifecycle("Verified exact ADB Core AAR digest $sha")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyAdbCoreArtifact) }
+
+// Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
+val verifiedUpdaterVersion = "0.1.0-exp-a75ac468a5bf"
+val verifiedUpdaterChecksum = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:updater:$verifiedUpdaterVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == verifiedUpdaterChecksum) { "Updater AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val result = configurations.getByName(name).incoming.resolutionResult
+            val components = result.allComponents.mapNotNull { it.moduleVersion }
+            val up = components.filter { it.group == "dev.n2k02" && it.name == "updater" }.map { it.version }.distinct()
+            val core = components.filter { it.group == "dev.n2k02" && it.name == "networkcore" }.map { it.version }.distinct()
+            check(up == listOf(verifiedUpdaterVersion)) { "$name must resolve exact verified updater: $up" }
+            check(core == listOf(networkCoreVersion)) { "$name must resolve exact verified NetworkCore: $core" }
+            // Updater declares implementation(networkcore), so its edge is exposed at runtime.
+            if (name.endsWith("RuntimeClasspath")) {
+                val edges = result.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                    .filter { edge ->
+                        val from = edge.from.moduleVersion
+                        val requested = edge.requested as? org.gradle.api.artifacts.component.ModuleComponentSelector
+                        from?.let { it.group == "dev.n2k02" && it.name == "updater" } == true &&
+                            requested != null && requested.group == "dev.n2k02" && requested.module == "networkcore"
+                    }
+                check(edges.isNotEmpty() && edges.all { edge ->
+                    val requested = edge.requested as org.gradle.api.artifacts.component.ModuleComponentSelector
+                    requested.version == networkCoreVersion && edge.selected.moduleVersion?.version == networkCoreVersion
+                }) { "$name must resolve updater's exact declared NetworkCore edge" }
+                logger.lifecycle("$name verified updater's declared NetworkCore edge $networkCoreVersion")
+            }
+            logger.lifecycle("$name verified updater $verifiedUpdaterVersion and NetworkCore $networkCoreVersion")
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)
+}
+
+verifySharedLibraries.configure { dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact) }

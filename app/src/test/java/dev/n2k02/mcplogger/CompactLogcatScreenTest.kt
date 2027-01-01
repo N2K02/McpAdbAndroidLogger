@@ -88,16 +88,16 @@ class CompactLogcatScreenTest {
         assertTrue(toolbar.contains("Text(\"Search\")"))
     }
 
-    @Test fun homeDailyCardCountsOnlyManualSearches() {
+    @Test fun homeOmitsManualCountersWhileCapturePolicyStaysIntact() {
         val home = code("HomeDashboard.kt")
         val state = code("core/MonitorState.kt")
         val service = code("core/LogMonitorService.kt")
-        assertTrue(home.contains("Manual Logcat (Today)"))
-        assertTrue(home.contains("Manual searches"))
+        assertFalse(home.contains("Manual Logcat (Today)"))
+        assertFalse(home.contains("Manual searches"))
         assertTrue(home.contains("MCP Logcat reads"))
-        assertTrue(home.contains("currentStats.uniqueCaptured"))
-        assertTrue(home.contains("currentStats.scanCycles"))
-        assertTrue(home.contains("LogDayPolicy.dayStart(System.currentTimeMillis())"))
+        assertFalse(home.contains("currentStats.uniqueCaptured"))
+        assertFalse(home.contains("currentStats.scanCycles"))
+        assertFalse(home.contains("LogDayPolicy.dayStart(System.currentTimeMillis())"))
         assertFalse(home.contains("HomeTab.PERFORMANCE"))
         assertFalse(home.contains("HomeTab.CONNECTION"))
         assertTrue(state.contains("val dayStartMs: Long = 0L"))

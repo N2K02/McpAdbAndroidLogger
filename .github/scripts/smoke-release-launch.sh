@@ -10,6 +10,14 @@ PACKAGE="dev.n2k02.mcplogger"
 ACTIVITY="$PACKAGE/.MainActivity"
 adb install -r "$APK"
 mkdir -p ui-tour
+# Regression: inspect the actual merged installed manifest, not just source.
+# Dependency manifests must not silently reintroduce notification permission.
+adb shell dumpsys package "$PACKAGE" > ui-tour/installed-package-permissions.txt
+if grep -q 'android.permission.POST_NOTIFICATIONS' ui-tour/installed-package-permissions.txt; then
+  echo "::error::Logger must not declare POST_NOTIFICATIONS"
+  exit 1
+fi
+echo 'Signed APK: notification permission absent; foreground and MCP tests run without it'
 for attempt in 1 2 3; do
   adb shell am force-stop "$PACKAGE" || true
   adb logcat -c

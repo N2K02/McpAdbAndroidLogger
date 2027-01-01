@@ -56,12 +56,12 @@ class LogInsightsTest {
         val shapes = LogInsights.analyze(noise).shapes
         var memory = NoiseMemory()
         repeat(5) { memory = memory.learn(shapes, 1) }
-        assertTrue("One busy day is not normal yet", memory.noise().isEmpty())
+        assertTrue("One busy day is not normal yet", memory.noise(1).isEmpty())
         memory = memory.learn(shapes, 2).learn(shapes, 3)
-        assertEquals(shapes, memory.noise())
+        assertEquals(shapes, memory.noise(3))
         val rows = noise + List(6) { row("E", "Player", "stalled $it") } + crash()
         assertEquals(listOf("com.example.app crashed with IllegalStateException", "Player keeps reporting the same error"),
-            LogInsights.analyze(rows, memory.noise()).findings.map { it.title })
+            LogInsights.analyze(rows, memory.noise(3)).findings.map { it.title })
     }
 
     @Test fun memoryIsBoundedAndSurvivesStorage() {
@@ -87,4 +87,43 @@ class LogInsightsTest {
                 assertFalse("$path uses $banned", code(path).contains(banned))
         }
     }
+    @Test fun staleOrBackwardDateDoesNotSilenceAndCacheIsBoundedOnDecode() {
+        val shapes=setOf(7)
+        val memory=NoiseMemory().learn(shapes,1).learn(shapes,2).learn(shapes,3)
+        assertEquals(shapes,memory.noise(24))
+        assertTrue(memory.noise(25).isEmpty())
+        assertTrue(memory.noise(2).isEmpty())
+        assertTrue(memory.learn(shapes,25).noise(25).isEmpty())
+        assertTrue(memory.learn(shapes,2).noise(2).isEmpty())
+        assertEquals(NoiseMemory.MAX_SHAPES,NoiseMemory.decode("v2;"+(1..400).joinToString(";"){"$it,3,9"}).days.size)
+        assertEquals(NoiseMemory(),NoiseMemory.decode("7,3,2026365"))
+    }
+
+    @Test fun actionableErrorCannotBeLearnedOrSuppressedAndSeverityIsDistinct() {
+        val rows=List(6){row("E","Service","java.lang.SecurityException: permission denied")}
+        val noise=rows.map{LogInsights.shape(it)}.toSet()
+        val report=LogInsights.analyze(rows,noise)
+        assertTrue(report.shapes.isEmpty())
+        assertTrue(report.findings.single().advice!!.contains("permission"))
+        assertNotEquals(LogInsights.shape(row("W","Service","retry 1")),LogInsights.shape(row("E","Service","retry 1")))
+        val single=LogInsights.analyze(listOf(row("E","Memory","java.lang.OutOfMemoryError: failed")),emptySet())
+        assertEquals("Memory reports OutOfMemoryError",single.findings.single().title)
+    }
+
+    @Test fun nativeBatchedNoiseMatchesManagedOrderAndExpiry() {
+        if(java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeLogRows.available)
+        val rng=kotlin.random.Random(910)
+        var state=NoiseMemory().learnManaged((0..250).toSet(),10)
+        var today=10
+        repeat(1000) {
+            today=(today+rng.nextInt(-2,25)).coerceAtLeast(0)
+            val shapes=List(rng.nextInt(20,400)){rng.nextInt(500)}.toSet()
+            val expected=state.learnManaged(shapes,today)
+            val actual=state.learn(shapes,today)
+            assertEquals(expected.encode(),actual.encode())
+            state=actual
+        }
+        if(NativeLogRows.available) assertTrue(NativeLogRows.noiseConfirmed.get())
+    }
+
 }

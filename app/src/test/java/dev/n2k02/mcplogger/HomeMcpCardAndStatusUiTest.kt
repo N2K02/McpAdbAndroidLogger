@@ -10,9 +10,9 @@ class HomeMcpCardAndStatusUiTest {
         return listOf(File(p), File("../$p")).first { it.isFile }.readText()
     }
 
-    @Test fun homeShowsManualLogcatAndMcpReadCountersSeparately() {
+    @Test fun homeShowsMcpReadCountersWithoutManualLogcat() {
         val home = code("HomeDashboard.kt")
-        assertTrue(home.contains("Manual Logcat (Today)"))
+        assertFalse(home.contains("Manual Logcat (Today)"))
         assertTrue(home.contains("MCP activity"))
         assertTrue(home.contains("MCP Logcat reads"))
         assertTrue(home.contains("MonitorState.mcpReadCount.collectAsState()"))
@@ -20,27 +20,30 @@ class HomeMcpCardAndStatusUiTest {
         assertFalse(home.contains("HomeTab.CONNECTION"))
     }
 
-    @Test fun homeConnectionAndActivityLayoutIsCompactAndSeparatesManualFromMcp() {
+    @Test fun homeConnectionIssuesAndMcpActivityLayoutIsCompact() {
         val home = code("HomeDashboard.kt")
         assertTrue(home.contains("Connection status"))
+        assertTrue(home.contains("LocalIssuesHomeCard(onIssues)"))
+        assertFalse(home.contains("MonitorState.logs.collectAsState()"))
+        assertFalse(home.contains("MonitorState.captureStats.collectAsState()"))
         assertTrue(home.contains("HomeConnectionTile(backend?.title"))
         assertTrue(home.contains("HomeConnectionTile(\"MCP\""))
-        assertTrue(home.contains("HomeInlineMetric(\"Captured today\""))
+        assertFalse(home.contains("HomeInlineMetric(\"Captured today\""))
         assertTrue(home.contains("HomeInlineMetric(\"MCP Logcat reads\""))
-        assertTrue(home.contains("Button(onClick = onLogs"))
-        assertTrue(home.contains("Text(\"Manual Logs\""))
-        assertTrue(home.contains("onClick = { LogMonitorService.resetHomeStatistics() }"))
+        assertFalse(home.contains("Button(onClick = onLogs"))
+        assertFalse(home.contains("Text(\"Manual Logs\""))
+        assertFalse(home.contains("onClick = { LogMonitorService.resetHomeStatistics() }"))
         assertFalse(home.contains("HomeStatusCard(Icons.Rounded.Terminal"))
         assertFalse(home.contains("HomeStatusCard(Icons.Rounded.Cloud"))
         assertFalse(home.contains("Text(\"ADB: \""))
     }
 
-    @Test fun mcpResetButtonMatchesManualActionButRemainsIndependent() {
+    @Test fun mcpResetButtonRemainsIndependent() {
         val home = code("HomeDashboard.kt")
-        assertTrue(home.contains("Text(\"Reset Home statistics\")"))
+        assertFalse(home.contains("Text(\"Reset Home statistics\")"))
         assertTrue(home.contains("Text(\"Reset MCP statistics\")"))
         assertTrue(home.contains("onClick = { MonitorState.resetMcpHomeStatistics() }"))
-        assertTrue(home.contains("onClick = { LogMonitorService.resetHomeStatistics() }"))
+        assertFalse(home.contains("onClick = { LogMonitorService.resetHomeStatistics() }"))
         assertTrue(home.contains("MonitorState.mcpReadCount.collectAsState()"))
         assertTrue(home.contains("MonitorState.mcpLastReadAt.collectAsState()"))
     }

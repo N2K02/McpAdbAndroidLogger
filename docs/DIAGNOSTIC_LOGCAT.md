@@ -2,17 +2,17 @@
 
 ## On demand only
 
-Every remote MCP request executes a bounded, read-only snapshot and returns.
+Android diagnostic MCP requests execute bounded read-only snapshots and return. Private incident metadata/read/ack tools operate only on the app-private structured journal after local opt-in.
 There are **no MCP-triggered background monitors, timers, streams, or remote
-shell commands**. Android's circular Logcat buffers permit repeated snapshots;
+shell commands**. The optional local incident switch performs narrow crash/ANR checks (at most every 15 minutes) while the existing service and verified idle shell are available, independent of the relay, and observes severe Android thermal callbacks. No new wake lock, shell connection or AI request. Android's circular Logcat buffers permit repeated snapshots;
 an agent may call again when it needs new evidence. A completed ADB request
 can take longer than 10 seconds on a slow or blocked transport; a universal
 10-second capture guarantee is not advertised.
 
-Home and the Logs menu are for **manual Logcat**. Their cache, search count,
-and captured-entry statistics are separate from MCP reads. Home additionally
-shows a read-only MCP Logcat request count and active tool count. The Logs
-page includes a **Search** button and owner-only TXT, JSON, ZIP export.
+The Logs menu is for **manual Logcat**. Its cache, search count,
+and captured-entry statistics are separate from MCP reads. Home shows
+connection health, Local issues and MCP Logcat request and active tool counts.
+The Logs page includes a **Search** button and owner-only TXT, JSON, ZIP export.
 
 MCP Audits is the second main-navigation item, available only in the Android
 UI. Remote access to audit history has been removed; request metadata remains

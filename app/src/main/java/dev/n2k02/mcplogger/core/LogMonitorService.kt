@@ -11,6 +11,9 @@ import android.net.Network
 import android.os.IBinder
 import android.os.SystemClock
 import android.os.Build
+import android.os.PowerManager
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import dev.n2k02.mcplogger.MainActivity
 import dev.n2k02.mcplogger.R
 import dev.n2k02.mcplogger.adb.AdbRecoveryLifecycle
@@ -34,7 +37,8 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * LogFox-compatible logcat capture. Read-only shell commands; collection is
- * stopped immediately by Quit. Background capture requires foreground notification.
+ * stopped immediately by Quit. Android requires a foreground-service token,
+ * but no notification permission or separate incident alerts are requested.
  */
 class LogMonitorService : Service() {
     companion object {
@@ -58,6 +62,10 @@ class LogMonitorService : Service() {
         private val mcpBuffer = LogBuffer()
         private val resetGate = LogcatResetGate()
         private val readLock = Mutex()
+        // Guarded by readLock. Read-only diagnostic: one content-free signal when
+        // actual capture uses the native parser (also proves minified APK linkage).
+        private var nativeParserReported = false
+        @Volatile private var incidentContext: android.content.Context? = null
         private const val IDLE_CACHE_MILLIS = 5 * 60_000L
         private val idleHandler = android.os.Handler(android.os.Looper.getMainLooper())
         private val idleCleanup = Runnable {
@@ -124,7 +132,8 @@ class LogMonitorService : Service() {
          * connection must NOT poll or stream it: one explicit request runs one
          * bounded "logcat -d", then the shell command completes. The 2,000-entry
          * cache preserves existing MCP cursors and the local Logs viewer, but is
-         * never replenished in the background.
+         * never replenished in the background. Opt-in local incident scans use
+         * a separate bounded read and only store structured evidence.
          */
         internal suspend fun readOnDemand(origin: LogReadOrigin = LogReadOrigin.MCP,
             options: DiagnosticLogcat.Options? = null,
@@ -149,7 +158,18 @@ class LogMonitorService : Service() {
                     timeoutMs = commandTimeoutMs.coerceIn(1000, 12000)
                 ).getOrThrow()
                 val scannedAt = System.currentTimeMillis()
-                val rows = output.lineSequence().mapNotNull(LogFoxParser::parse).toList()
+                val snapshot = LogFoxParser.parseSnapshot(output)
+                val rows = snapshot.rows
+                incidentContext?.let { context ->
+                    runCatching { IncidentArchiveDevice.capture(context,rows,MonitorState.packageUids.value,
+                        scannedAt,"existing_logcat_read") }.onFailure {
+                        android.util.Log.w("LoggerIncident","Structured incident capture unavailable")
+                    }
+                }
+                if (snapshot.nativeRows > 0 && !nativeParserReported) {
+                    nativeParserReported = true
+                    android.util.Log.i("LoggerRust", "Native log snapshot parser active")
+                }
                 val parsed = if (DiagnosticLogcat.keepsEarlierDays(options))
                     LogDayPolicy.untilNow(rows, scannedAt)
                     else LogDayPolicy.recentToday(rows, scannedAt)
@@ -248,6 +268,7 @@ class LogMonitorService : Service() {
     private var job: Job? = null
     private var tunnelJob: Job? = null
     private var relayHeartbeatJob: Job? = null
+    private var localIncidentJob: Job? = null
     private var dailyPruneJob: Job? = null
     private var quitJob: Job? = null
     private var foreground = false
@@ -266,6 +287,7 @@ class LogMonitorService : Service() {
             return START_NOT_STICKY
         }
         DiagnosticProfileStore.load(applicationContext)
+        incidentContext = applicationContext
         // Android may restart a sticky foreground service without the original Intent.
         when (intent?.action ?: LOCAL_START) {
             CLEAR_DEVICE_LOGCAT -> {
@@ -316,6 +338,8 @@ class LogMonitorService : Service() {
             QUIT -> {
                 if (quitJob?.isActive == true) return START_NOT_STICKY
                 quitLifecycle.beginServiceQuit()
+                localIncidentJob?.cancel()
+                localIncidentJob = null
                 AdbRecoverySettings.setManuallyQuit(applicationContext, true)
                 dailyPruneJob?.cancel()
                 dailyPruneJob = null
@@ -445,6 +469,7 @@ class LogMonitorService : Service() {
             while (isActive) {
                 readLock.withLock { rotateDay(System.currentTimeMillis()) }
                 runCatching { McpAuditStore.prune(applicationContext) }
+                runCatching { IncidentArchiveDevice.store(applicationContext).cleanup() }
                 val now = System.currentTimeMillis()
                 delay((LogDayPolicy.nextMidnight(now) - now + 1000L).coerceAtLeast(1000L))
             }
@@ -494,7 +519,111 @@ class LogMonitorService : Service() {
                         }
                     }
                 }
+
             }
+        }
+    }
+
+    // Local analysis is deliberately independent of the MCP route and network.
+    // The collector is suspended when not opted in; ordinary coroutine delay
+    // does not acquire a wake lock or start a stopped Android service.
+    private val incidentScanGate = IncidentScanGate()
+
+    private fun localIncidentEnabled() = IncidentArchiveDevice.periodic(applicationContext) &&
+        !quitLifecycle.quitting && !AdbRecoverySettings.manuallyQuit(applicationContext)
+
+    private fun localShellReady() = AdbTransport.isConnected && AdbCoordinator.verified.value
+
+    private fun ensureLocalIncidentMonitoring() {
+        if (localIncidentJob?.isActive == true) return
+        localIncidentJob = scope.launch {
+            IncidentArchiveDevice.changes.collectLatest {
+                if (!localIncidentEnabled()) return@collectLatest
+                coroutineScope {
+                    if (Build.VERSION.SDK_INT >= 29) launch { observeLocalThermal() }
+                    launch { LocalHealthMonitor(applicationContext,::localIncidentEnabled,::readLocalHealthShell).run() }
+                    while (isActive && localIncidentEnabled()) {
+                        val attempted = scanLocalIncidents()
+                        delay(if (attempted) IncidentScanGate.INTERVAL_MS else 60_000L)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun scanLocalIncidents(): Boolean {
+        if (!localIncidentEnabled() || !localShellReady() ||
+            MonitorState.active.value || MonitorState.mcpToolsInFlight.value.isNotEmpty() ||
+            MonitorState.clearingDeviceLogcat.value || !readLock.tryLock()) return false
+        try {
+            if (!incidentScanGate.permit(SystemClock.elapsedRealtime(), localIncidentEnabled(),
+                localShellReady(), MonitorState.active.value ||
+                    MonitorState.mcpToolsInFlight.value.isNotEmpty() || MonitorState.clearingDeviceLogcat.value,
+                quitLifecycle.quitting || AdbRecoverySettings.manuallyQuit(applicationContext))) return false
+            if (!IncidentArchiveDevice.reserveHeartbeatAttempt(applicationContext,System.currentTimeMillis())) return false
+            val generation = resetGate.deviceGeneration()
+            val output = withTimeoutOrNull(5_000L) {
+                AdbTransport.exec(IncidentScanGate.COMMAND,4_000L).getOrNull()
+            } ?: return true
+            if (!localIncidentEnabled() || !localShellReady() ||
+                MonitorState.clearingDeviceLogcat.value || generation != resetGate.deviceGeneration()) return true
+            val rows = LogFoxParser.parseSnapshot(output).rows
+            // Refresh only when a real crash/ANR candidate needs attribution and
+            // the existing package cache is empty. No extra shell query when healthy.
+            if (MonitorState.packageUids.value.isEmpty() && rows.any {
+                    it.tag == "AndroidRuntime" || it.tag == "am_anr" ||
+                        it.tag == "ActivityManager" || it.tag == "libc"
+                }) {
+                try {
+                    withTimeoutOrNull(4_000L) { refreshInstalledApps(force = false) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Unknown attribution remains unknown.
+                }
+            }
+            if (localIncidentEnabled() && localShellReady() &&
+                generation == resetGate.deviceGeneration() && !MonitorState.clearingDeviceLogcat.value) {
+                runCatching {
+                    IncidentArchiveDevice.capture(applicationContext,rows,MonitorState.packageUids.value,
+                        System.currentTimeMillis(),"opt_in_local_crash_scan")
+                }
+            }
+            return true
+        } finally { readLock.unlock() }
+    }
+
+    /** Reuse verified local transport only, never connect or contend with a user request. */
+    private suspend fun readLocalHealthShell(command:String,timeout:Long):String? {
+        if(!localIncidentEnabled()||!localShellReady()||MonitorState.active.value||
+            MonitorState.mcpToolsInFlight.value.isNotEmpty()||MonitorState.clearingDeviceLogcat.value||
+            !readLock.tryLock())return null
+        try {
+            if(!localIncidentEnabled()||!localShellReady()||MonitorState.active.value||
+                MonitorState.mcpToolsInFlight.value.isNotEmpty()||MonitorState.clearingDeviceLogcat.value)return null
+            val value=withTimeoutOrNull(timeout+500L){AdbTransport.exec(command,timeout).getOrNull()}
+            return value?.takeIf{localIncidentEnabled()&&localShellReady()}
+        } finally { readLock.unlock() }
+    }
+
+    @android.annotation.TargetApi(29)
+    private suspend fun observeLocalThermal() {
+        val power = getSystemService(PowerManager::class.java) ?: return
+        val events = Channel<Int>(Channel.CONFLATED)
+        val listener = PowerManager.OnThermalStatusChangedListener { status -> events.trySend(status) }
+        val registered = runCatching { power.addThermalStatusListener(listener) }.isSuccess
+        if (!registered) { events.close(); return }
+        try {
+            runCatching { events.trySend(power.currentThermalStatus) }
+            for (status in events) {
+                if (!localIncidentEnabled()) break
+                runCatching {
+                    IncidentArchiveDevice.captureThermal(applicationContext,status,System.currentTimeMillis())
+                }
+            }
+        } finally {
+            runCatching { power.removeThermalStatusListener(listener) }
+            events.close()
         }
     }
 
@@ -519,21 +648,31 @@ class LogMonitorService : Service() {
     }
 
     private fun ensureForeground() {
-        if (foreground) return
+        if (foreground) { ensureLocalIncidentMonitoring(); return }
         val channelId = "logger_monitor"
-        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
-            NotificationChannel(channelId, "MCP ADB local server", NotificationManager.IMPORTANCE_LOW))
+        // The OS still requires this token, as in PBar and NetSpeed. On
+        // Android 13+ without POST_NOTIFICATIONS it stays out of the drawer.
+        getSystemService(NotificationManager::class.java)?.let { manager ->
+            // Remove any old optional alert left by an installed earlier build.
+            runCatching {
+                manager.cancel(2027)
+                manager.deleteNotificationChannel("logger_incidents")
+            }
+            manager.createNotificationChannel(NotificationChannel(
+                channelId, "MCP ADB local server", NotificationManager.IMPORTANCE_LOW))
+        }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_app_notification)
             .setContentTitle("MCP ADB Logger")
-            .setContentText("MCP tunnel active · tap to manage connection")
+            .setContentText("Local service active")
             .setContentIntent(open)
-            .setOngoing(true).build()
+            .setOngoing(true).setOnlyAlertOnce(true).build()
         startForeground(2026, notification)
         foreground = true
         MonitorState.foregroundServiceActive.value = true
+        ensureLocalIncidentMonitoring()
     }
 
     /** One explicit Home/Logs refresh; never start a repeating polling loop. */
@@ -562,6 +701,8 @@ class LogMonitorService : Service() {
         }
         networkCallback = null
         dailyPruneJob?.cancel()
+        localIncidentJob?.cancel()
+        localIncidentJob = null
         stopCapture()
         QuickMcpTunnel.stop()
         tunnelJob?.cancel()

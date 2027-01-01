@@ -9,6 +9,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import dev.n2k02.networkcore.ArneHttp
+import dev.n2k02.networkcore.ArneHttpDiagnostics
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -42,6 +44,9 @@ object QuickMcpTunnel {
     // Invalidate results from a request that was in flight during Stop/restart.
     private var edgeGeneration = 0L
     private val publicationLock = Any()
+    private val healthHttp = ArneHttp()
+    private var activeHealth: ArneHttp.Cancellation? = null
+    private val healthLimits = ArneHttp.Limits(0, 1024, 0, 5000, 5000, 10000, 0)
     /** True only after cloudflared reports an active edge registration. */
     fun isEdgeConnected(): Boolean = edgeConnected
 
@@ -52,6 +57,10 @@ object QuickMcpTunnel {
     private fun setEdge(connected: Boolean) = synchronized(lock) {
         if (edgeConnected != connected) edgeGeneration++
         edgeConnected = connected && !stopped
+        if (!edgeConnected) {
+            activeHealth?.cancelAsync()
+            activeHealth = null
+        }
     }
 
     private fun setStatus(message: String) = synchronized(lock) {
@@ -377,28 +386,41 @@ object QuickMcpTunnel {
 
     /** Check the actual Quick Tunnel, not just a historic log line. No credentials
      * or device data are sent to this public, constant-response health endpoint. */
-    private fun originReachable(registration: Registration): Boolean {
-        val connection = (URL(registration.mcpUrl.removeSuffix("/mcp") + "/health")
-            .openConnection() as HttpURLConnection)
+    internal fun healthRequest(hostname: String): ArneHttp.Request? =
+        hostname.takeIf(::validHostname)?.let {
+            ArneHttp.Request.get("https://$it/health", ArneHttp.Hosts.exact(it),
+                ArneHttp.Operation.RELAY_HEALTH, emptyMap(), healthLimits)
+        }
+
+    private fun originReachable(registration: Registration, current: () -> Boolean): Boolean {
+        val request = healthRequest(registration.hostname) ?: return false
+        val cancel = ArneHttp.Cancellation()
+        synchronized(lock) {
+            if (!current()) return false
+            activeHealth?.cancelAsync()
+            activeHealth = cancel
+        }
         return try {
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
-            connection.instanceFollowRedirects = false
-            if (connection.responseCode != 200) false else {
-                val reply = connection.inputStream.bufferedReader().use { reader ->
-                    val chars = CharArray(256)
-                    var used = 0
-                    while (used < chars.size) {
-                        val read = reader.read(chars, used, chars.size - used)
-                        if (read < 0) break
-                        used += read
-                    }
-                    JSONObject(String(chars, 0, used))
+            val result = healthHttp.execute(request, cancel,
+                { current() && synchronized(lock) { activeHealth === cancel } },
+                ArneHttpDiagnostics.sink())
+            if (!current() || !result.successful() || result.status != 200) false else {
+                val body = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(result.body())).toString()
+                if (body.length > 256) false else {
+                    val reply = JSONObject(body)
+                    reply.optString("service") == "mcp-adb-logger" && reply.optString("status") == "ok"
                 }
-                reply.optString("service") == "mcp-adb-logger" && reply.optString("status") == "ok"
             }
         } catch (_: Exception) { false }
-        finally { connection.disconnect() }
+        finally {
+            synchronized(lock) {
+                if (activeHealth === cancel) activeHealth = null
+            }
+            cancel.cancelAsync()
+        }
     }
 
     private fun currentGeneration(): Long? = synchronized(lock) {
@@ -409,7 +431,7 @@ object QuickMcpTunnel {
                       generation: Long? = currentGeneration()): RelayHealth = synchronized(publicationLock) publish@ {
         fun current(): Boolean = synchronized(lock) { !stopped && edgeConnected && generation == edgeGeneration }
         if (!current()) return@publish RelayHealth.EDGE_UNAVAILABLE
-        val reachable = runCatching { originReachable(registration) }.getOrDefault(false)
+        val reachable = runCatching { originReachable(registration, ::current) }.getOrDefault(false)
         val result = when {
             !current() || !reachable -> RelayHealth.EDGE_UNAVAILABLE
             runCatching { StableMcpRelay.publish(context, registration.mcpUrl, ::current) }.getOrDefault(false) -> RelayHealth.CONNECTED
@@ -440,6 +462,8 @@ object QuickMcpTunnel {
         stopped = true
         edgeGeneration++
         edgeConnected = false
+        activeHealth?.cancelAsync()
+        activeHealth = null
         routeRenewedAt = 0L
         runCatching { process?.destroyForcibly() }
         process = null

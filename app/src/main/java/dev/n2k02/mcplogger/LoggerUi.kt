@@ -80,6 +80,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                                 Page.BRIDGE -> Icons.Rounded.Cloud
                                 Page.MCP_AUDITS -> Icons.Rounded.ManageSearch
                                 Page.LOGS -> Icons.Rounded.Terminal
+                                Page.LOCAL_ISSUES -> Icons.Rounded.ReportProblem
                                 Page.UPDATES -> Icons.Rounded.SystemUpdate
                             }, null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
@@ -131,14 +132,16 @@ fun LoggerApp(onQuit: () -> Unit) {
     ) { padding ->
         when (page) {
             Page.HOME -> HomePage(Modifier.padding(padding),
-                onLogs = { navigateTo(Page.LOGS) },
-                onAdb = { navigateTo(Page.SHIZUKU) }, onMcp = { navigateTo(Page.BRIDGE) })
+                onAdb = { navigateTo(Page.SHIZUKU) }, onMcp = { navigateTo(Page.BRIDGE) },
+                onIssues = { navigateTo(Page.LOCAL_ISSUES) })
             Page.SETTINGS -> Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
                 SettingsRow("Connection", "Choose ADB or Shizuku and manage access",
                     Icons.Rounded.SettingsInputAntenna) { navigateTo(Page.SHIZUKU) }
                 SettingsRow("MCP connection", "Local MCP server and secure public tunnel",
                     Icons.Rounded.Cloud) { navigateTo(Page.BRIDGE) }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                SettingsRow("Local issues", "Saved evidence, AI review and deletion status",
+                    Icons.Rounded.ReportProblem) { navigateTo(Page.LOCAL_ISSUES) }
                 ListItem(headlineContent = { Text("About & updates") },
                     supportingContent = { Text("Stable and experimental APK updates") },
                     leadingContent = { Icon(Icons.Rounded.SystemUpdate, null) },
@@ -150,7 +153,8 @@ fun LoggerApp(onQuit: () -> Unit) {
             }
             Page.BRIDGE -> BridgePage(Modifier.padding(padding))
             Page.MCP_AUDITS -> McpAuditsScreen(Modifier.padding(padding))
-            Page.LOGS -> LogsPage(Modifier.padding(padding))
+            Page.LOGS -> LogsPage(Modifier.padding(padding)) { navigateTo(Page.LOCAL_ISSUES) }
+            Page.LOCAL_ISSUES -> LocalIssuesScreen(Modifier.padding(padding))
             Page.UPDATES -> {
                 val experiment by LiveUpdater.experimentalEnabled.collectAsState()
                 N2K02UpdatePage(
@@ -174,9 +178,9 @@ private fun SettingsRow(title: String, subtitle: String,
 }
 
 @Composable
-private fun HomePage(modifier: Modifier, onLogs: () -> Unit,
-    onAdb: () -> Unit, onMcp: () -> Unit) {
-    HomeDashboard(modifier, onLogs, onAdb, onMcp)
+private fun HomePage(modifier: Modifier,
+    onAdb: () -> Unit, onMcp: () -> Unit, onIssues: () -> Unit) {
+    HomeDashboard(modifier, onAdb, onMcp, onIssues)
 }
 
 @Composable
@@ -394,6 +398,6 @@ private fun BridgePage(modifier: Modifier) {
 }
 
 @Composable
-private fun LogsPage(modifier: Modifier) {
-    LogcatScreen(modifier)
+private fun LogsPage(modifier: Modifier, onIssues: () -> Unit) {
+    LogcatScreen(modifier, onIssues)
 }

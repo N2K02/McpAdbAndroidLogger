@@ -475,7 +475,7 @@ internal object LocalMcpOAuth {
         val display = html(client.optString("name"))
         val domain = html(URI(callback).host.orEmpty())
         val page = consentForm(ticket, "Authorize $display",
-            "Requesting callback domain: <b>$domain</b>. Grant this agent read-only access to Android diagnostic logs. Check the callback domain before approving. The agent does not receive your existing key.",
+            "Requesting callback domain: <b>$domain</b>. Grant this agent read-only Android diagnostics; if locally enabled, it can save selected structured incident reports and acknowledge fully read reports for delayed private cleanup. This never clears Android system logs. Check the callback domain before approving. The agent does not receive your existing key.",
             "Approve access")
         Reply(200, page, "text/html",
             mapOf("Content-Security-Policy" to consentSecurityPolicy(callback)))

@@ -59,6 +59,56 @@ class AdvancedOnDemandDiagnosticsTest {
         assertEquals(1, one.getInt("event_count"))
     }
 
+    @Test fun nativeCrashTriageMatchesManagedGroupsAcrossSyntheticSnapshots() {
+        if(System.getenv("N2K02_VERIFY_RUST_HOST")=="1") assertTrue(NativeLogRows.available)
+        val rng=kotlin.random.Random(1723)
+        val packages=mapOf("com.example.app" to "10123")
+        repeat(100){ run ->
+            val events=List(rng.nextInt(1,600)){ i ->
+                val uid=listOf("10123","1000","unknown","10124").random(rng)
+                val tags=listOf("AndroidRuntime","DEBUG","crash","libc","am_anr","ActivityManager","Other")
+                val messages=listOf("FATAL EXCEPTION", "java.lang.IllegalStateException private fixture",
+                    "Fatal signal 6 SIGABRT", "not responding", "ANR in com.example.synthetic",
+                    "java.lang.NullPointerException", "ordinary row")
+                event(rng.nextLong(10000),uid,tags.random(rng),"E",messages.random(rng))
+            }
+            val pkg=if(run%2==0) "" else "com.example.app"
+            val limit=rng.nextInt(1,51)
+            assertEquals(CrashTriageDiagnostics.summarize(events,pkg,packages,limit,false).toString(),
+                CrashTriageDiagnostics.summarize(events,pkg,packages,limit).toString())
+        }
+        if(System.getenv("N2K02_VERIFY_RUST_HOST")=="1") assertTrue(CrashTriageDiagnostics.nativeConfirmed.get())
+    }
+
+    @Test fun numericNativeTriageRejectsMalformedDimensionsAndIds() {
+        if(!NativeLogRows.available) return
+        assertNull(NativeLogRows.crashTriage(intArrayOf(0,0),longArrayOf(),1))
+        assertNull(NativeLogRows.crashTriage(intArrayOf(-1,0),longArrayOf(1),1))
+        assertNull(NativeLogRows.crashTriage(intArrayOf(0,1),longArrayOf(1),1))
+        assertArrayEquals(longArrayOf(0,2,10,20,0,-1,-1,-1),
+            NativeLogRows.crashTriage(intArrayOf(0,0,0,0),longArrayOf(20,10),1))
+    }
+
+    @Test fun compareNativeAndManagedTriageEndToEndWithoutClaimingPhoneGains() {
+        if(!NativeLogRows.available) return
+        val events=List(1800){i->event(i.toLong(), "10123","AndroidRuntime","E",
+            "java.lang.IllegalStateException synthetic fixture")}
+        val expected=CrashTriageDiagnostics.summarize(events,"",emptyMap(),25,false).toString()
+        val old=mutableListOf<Long>(); val new=mutableListOf<Long>()
+        repeat(32){i->
+            fun run(native:Boolean) {
+                val start=System.nanoTime()
+                val actual=CrashTriageDiagnostics.summarize(events,"",emptyMap(),25,native).toString()
+                val elapsed=System.nanoTime()-start
+                assertEquals(expected,actual)
+                if(i>=8) (if(native)new else old).add(elapsed)
+            }
+            run(i%2==0); run(i%2!=0)
+        }
+        println("Synthetic host crash triage median managed="+old.sorted()[old.size/2]+
+            "ns native="+new.sorted()[new.size/2]+"ns (includes JVM matching/JSON, no physical phone claim)")
+    }
+
     @Test fun capabilityListDoesNotAssumeDumpsysPrivileges() {
         val r = OnDemandSystemDiagnostics.parseCapabilities("""
             Currently running services:
@@ -98,7 +148,7 @@ class AdvancedOnDemandDiagnosticsTest {
         val catalog = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":1}"""))!!
             .getJSONObject("result").getJSONArray("tools")
-        assertEquals(29, catalog.length())
+        assertEquals(33, catalog.length())
         val names = (0 until catalog.length()).map {
             catalog.getJSONObject(it).getString("name")
         }

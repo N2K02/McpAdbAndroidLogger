@@ -1,6 +1,6 @@
 # MCP ADB Android Logger
 
-Android Logcat monitoring and a read-only AI MCP bridge, using the **same shared N2K02 template** as mRadio and AAYouTube.
+Android Logcat monitoring and a bounded diagnostic AI MCP bridge, using the **same shared N2K02 template** as mRadio and AAYouTube.
 
 **Development:** reuse the single `experimental` branch/PR for Shizuku changes. Protected stable branches accept changes only through reviewed, green CI. GPL-3.0-or-later (LogFox-derived parsing).
 
@@ -31,7 +31,7 @@ See [Release channels and cleanup policy](docs/RELEASE_CHANNELS.md) for the roll
 ## Components
 
 - **Android app:** Material 3 Expressive via `dev.n2k02:theme:0.1.21`, mRadio-style navigation, Logs, settings and Quit.
-- **In-app updater:** `dev.n2k02:updater:0.1.52`, Shizuku-scoped stable/experimental channels, shared update UI and signer validation.
+- **In-app updater:** `dev.n2k02:updater:0.1.0-exp-a75ac468a5bf`, Shizuku-scoped stable/experimental channels, shared update UI and signer validation.
 - **Privileged shell:** external Shizuku service and its authorized Binder-backed shell. This app's Shizuku variant does **not** embed an ADB pairing/TCP transport.
 - **Logcat:** on-demand bounded snapshots through Shizuku shell access (no continuous polling), LogFox-inspired parsing, package/UID filtering and crash/ANR detection; read-only.
 - **MCP gateway:** outbound HTTPS ingestion and authenticated Streamable HTTP MCP server. The gateway cannot execute device commands.
@@ -118,7 +118,7 @@ Never commit a registration secret to source control.
 
 ## Phone-hosted MCP (no separate server)
 
-Opening the app starts a read-only **local MCP server** at
+Opening the app starts a bounded diagnostic **local MCP server** at
 `http://127.0.0.1:8765/mcp` in the foreground service. Supported ARM64
 phones also run Cloudflare Quick Tunnel in the app, forwarding traffic to the
 local server through the single configured permanent Worker endpoint.
@@ -187,9 +187,9 @@ unchanged. Update the experimental APK to receive this behavior.
 ## Home, MCP Audits and manual Android Logcat
 
 The bottom navigation is **Home · Audits · Logs · Settings · Quit**.
-Home has one page with manual Logcat statistics and a separate MCP activity
-card (read count, active tools and last read time). Home no longer contains
-performance or connection tabs, and MCP reads never modify manual Logs or
+Home shows connection health, Local issues and MCP activity (read count, active
+tools and last read time). Manual Logcat is available only from Logs. Home has
+no performance or connection tabs, and MCP reads never modify manual Logs or
 manual search statistics. Shizuku access and MCP connection settings remain under Settings.
 
 **Logs** is for manual Logcat only. Tap **Search** for an explicit device
@@ -207,8 +207,7 @@ never log text.
 
 **Audits** is the second root destination. The app-private audit journal
 remains available locally, but MCP agents cannot request audit history.
-Remote diagnostics are strictly on demand, with no background Logcat polling,
-streaming or arbitrary shell command access. See
+Remote Android diagnostics are on demand; no broad background capture, streaming or arbitrary shell access. Optional locally enabled structured incident retention performs one narrow local crash/ANR scan every 15 minutes at most while the existing service and verified idle shell are available, independent of the remote relay. See
 [Diagnostic MCP tools](docs/DIAGNOSTIC_LOGCAT.md).
 
 ## Shizuku access and persistent background MCP
@@ -235,7 +234,7 @@ Authorization Server Metadata (RFC 8414), refresh token rotation and revocation.
    clients without affecting the others. Rotating the master key revokes all
    outstanding OAuth tokens as well as any legacy direct-key access.
 
-Only read-only Logcat and device-status tools are available. OAuth client
+Android tools remain read-only; optional app-private incident acknowledgements change only the retained review journal. OAuth client
 registration works with arbitrary compatible vendors (no provider allowlist);
 clients must provide secure registered redirect URIs, and the approval page
 displays the real callback host for explicit verification. This app currently
@@ -313,10 +312,6 @@ callback cannot reach ChatGPT, restart connection setup using the current URL.
   buffers (including logs from other apps). It resets the app's captured-log
   cache, dedup window and current-session counters only on success. New
   events appear after the next explicit manual or MCP refresh.
-- **Home → Logcat activity → Reset Home statistics** resets the scan totals,
-  error count and last-scan timestamp without deleting the buffered events.
-  Shizuku access, public MCP URL, access key and live statuses remain
-  authoritative and unchanged.
 - None of these actions deletes **Audits** records; use that
   screen's separate Clear history button for the private MCP audit journal.
 
@@ -404,9 +399,8 @@ Clearing the actual device Logcat requires separate confirmation in the More
 menu. Export anything you wish to retain before the local midnight rollover;
 the app deliberately does not save previous days' captured logs.
 
-The **Home → Logcat (Today)** card also resets at local midnight: captured,
-shown, buffered, read-cycle and last-refresh counters refer to the current
-local day. Performance snapshots perform no background CPU/GPU polling;
+Manual capture statistics continue to use the local day and reset at local
+midnight; they are no longer displayed on Home. Performance snapshots perform no background CPU/GPU polling;
 parsing of potentially large gfxinfo output is dispatched off the UI thread
 and only the latest 240 UI frame records are retained.
 
@@ -600,3 +594,72 @@ working connection. Different callback URL sets or other providers are kept.
 Existing duplicate entries with unknown dates can be identified by their short
 client IDs and individually revoked; the app does not arbitrarily guess which
 legacy authorization is newest. OAuth secret values remain hidden.
+
+### Experimental native log parser
+
+Large on-demand Logcat snapshots can use a small, dependency-free Rust parser (`native/log-parser`) for canonical ASCII epoch/UID rows. Kotlin preserves the original line, timestamp conversion, filtering, crash summaries and redaction; noncanonical/Unicode rows, tiny snapshots and unsupported native ABIs use the existing Kotlin parser. There is no new background collector, privilege or network access. The native component is loaded lazily only when parsing a sufficiently large snapshot, and its memory is bounded to the incoming snapshot plus a fixed maximum number of UTF-16 offset records. It uses `no_std` in production, not an embedded Rust runtime with third-party crates.
+
+Build on Linux/macOS with Rust **1.101.0**, Android NDK **28.2.13676358**, and `aarch64-linux-android`, `x86_64-linux-android`, `armv7-linux-androideabi` and `i686-linux-android` Rust targets. Gradle builds all four APK ABIs’ shared libraries from locked source and packages them in the existing APK. CI runs Rust property tests, required host JNI/Kotlin parity tests and a same-input timing/CPU/JVM-allocation benchmark. The signed APK must contain all four correctly aligned ELF libraries and pass the real emulator Logcat search (including explicit proof it used Rust), startup/layout/Quit and prior stable same-emulator startup comparison. Host allocation figures exclude native scratch; emulator PSS/idle CPU is not physical battery evidence. The APK size and compressed/uncompressed native payload are recorded rather than assumed to shrink.
+
+
+## Private incident reports (experimental)
+
+Open **Settings → Local issues**, the Home issue card, or **Logs → Storage → Open Local issues**.
+The local-only page shows unread, AI-delivered/awaiting-review, and marked-for-deletion
+reports with expandable structured evidence, delivery/review timestamps, and the
+72-hour deletion eligibility countdown. Viewing a report in the UI does not issue
+an AI receipt, acknowledge a review, or delete it. Counts update on archive changes.
+Enable **Save private incident reports** and **Automatic local checks** locally,
+or use the existing controls under Logs → Storage.
+Existing manual/authenticated Logcat reads save only bounded structured crash/ANR
+markers, verified attribution where possible, allowed exception class and up to
+three app-frame method/line identifiers, never raw messages, traces, tokens or
+private paths. Missing root cause or package attribution stays unknown.
+An optional *Local automatic checks* switch uses at most one bounded
+15-minute crash/ANR scan while the existing foreground service and verified
+idle shell are available, even offline. Android severe thermal callbacks save
+device-level evidence without guessing an app cause. The logger does not
+establish a connection, add a wake lock, run after Quit, or continuously stream.
+New stored incidents update the in-app Local Issues dashboard and unread badge only.
+Like PBar and NetSpeed, Logger does not declare or request notification permission.
+Android still requires a foreground-service notification object internally; Android 13+
+keeps it out of the notification drawer when permission is unavailable, although the
+system's active-apps task manager can still show it. Older Android releases may display
+the required silent service notification.
+Android may defer or overwrite events; the last successful scan is visible,
+not a promise of complete coverage. No automatic AI invocation or upload.
+
+The no-backup private atomic journal has 64 report/256 KiB bounds. A full
+archive rejects new reports and reports drop attempts, never evicts unread
+reports or shortens reviewed grace. No automatic upload or system Logcat
+deletion. Authorized MCP tools, all requiring the exact selected device ID:
+- `list_incident_reports`: metadata, bounded paging and capture status.
+- `read_incident_report`: full immutable structured evidence, delivered receipt.
+- `ack_incident_review`: mark only a successfully read report using its receipt;
+  idempotent and deletion eligible after 72h. Pending reports remain readable.
+- `capture_health_incident`: explicit selected-app bounded CPU/PSS/RAM, battery
+  attribution and thermal snapshots; sequential evidence, not causation, null
+  for unavailable, never guesses shared-UID energy.
+
+Same-boot cleanup requires both elapsed time and wall time. After a confirmed
+later boot wall time is used; rollback delays cleanup. Existing daily pruning
+and later reads perform eligible cleanup; Android can defer it while unavailable.
+The app-private journal has confirmed local deletion, independent of device
+Logcat controls. Report content and review receipts are omitted from MCP audit
+payloads. No automated review acknowledgement by the app itself.
+
+The stable-relay source catalog includes these tools; live Worker deployment
+requires separate authorized deployment and verification. Older remote catalog
+caches need refresh. Physical battery/retention coverage is not measured.
+
+### Local health anomaly detection
+
+While automatic local checks are enabled and the existing service is running,
+Logger takes sparse local health samples at most every 15 minutes. Unplugged,
+continuously screen-off observations can flag battery drain or CPU activity;
+repeated low-memory readings can flag pressure. A suspicious battery/CPU window
+may request two bounded Android aggregate wakelock counter snapshots, with
+counter-reset and screen-off coverage checks. No app cause is guessed. Missing
+privilege, unavailable counters, charging, screen changes and long gaps suppress
+unsupported conclusions. Six-hour per-category cooldowns limit repeat reports.
+No new wake lock, remote polling, automatic upload or AI invocation is added.

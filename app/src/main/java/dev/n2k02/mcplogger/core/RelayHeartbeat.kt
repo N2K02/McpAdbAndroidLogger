@@ -14,9 +14,10 @@ internal class RelayHeartbeat(
     private val gate: QuickMcpTunnel.OfflineHeartbeatGate = QuickMcpTunnel.OfflineHeartbeatGate(),
 ) {
     private var networkChanged = false
+    private var lastHealthy = false
 
     /** A different default network: the tunnel's connection belonged to the old one. */
-    @Synchronized fun onNetworkChanged() { networkChanged = true }
+    @Synchronized fun onNetworkChanged() { networkChanged = true; lastHealthy = false }
 
     /** [lastRenewedAt] is the last accepted renewal, 0 when the route is not known to be valid. */
     @Synchronized fun due(now: Long, lastRenewedAt: Long, routeTtlMs: Long, edgeConnected: Boolean,
@@ -29,11 +30,18 @@ internal class RelayHeartbeat(
 
     /** True when the tunnel must be restarted. After a network change one more miss is enough. */
     @Synchronized fun onResult(edgeHealthy: Boolean): Boolean {
+        lastHealthy = edgeHealthy
         val moved = networkChanged
         networkChanged = false
         if (!edgeHealthy && moved) gate.onHeartbeat(false)
         return gate.onHeartbeat(edgeHealthy)
     }
+
+    /** Piggyback only on a recently accepted healthy route, never during loss/backoff. */
+    @Synchronized fun incidentScanAllowed(now:Long,lastRenewedAt:Long,ttl:Long,
+        edgeConnected:Boolean,hasNetwork:Boolean):Boolean =
+        lastHealthy&&!networkChanged&&edgeConnected&&hasNetwork&&lastRenewedAt>0&&
+            now>=lastRenewedAt&&now-lastRenewedAt<routeTtlMs(ttl)
 
     companion object {
         const val TICK_MS = 60_000L

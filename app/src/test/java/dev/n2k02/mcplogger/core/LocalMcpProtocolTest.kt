@@ -72,7 +72,7 @@ class LocalMcpProtocolTest {
             .getJSONArray("content").getJSONObject(0).getString("text"))
         assertEquals(LocalMcpProtocol.CATALOG_REVISION,
             payload.getString("mcp_catalog_revision"))
-        assertEquals(29, payload.getInt("mcp_tool_count"))
+        assertEquals(33, payload.getInt("mcp_tool_count"))
         val toolNames = payload.getJSONArray("mcp_tool_names")
         val listed = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":2}"""),
@@ -98,11 +98,11 @@ class LocalMcpProtocolTest {
         assertFalse(payload.toString().contains("token"))
     }
 
-    @Test fun listToolsContainsOnlyReadOnlyOperations() {
+    @Test fun listToolsContainsOnlyBoundedDiagnosticsAndIncidentReview() {
         val reply = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":2}"""))!!
         val list = reply.getJSONObject("result").getJSONArray("tools")
-        assertEquals(29, list.length())
+        assertEquals(33, list.length())
         for (i in 0 until list.length()) {
             val s = list.getJSONObject(i).getJSONArray("securitySchemes").getJSONObject(0)
             assertEquals("oauth2", s.getString("type"))
@@ -149,7 +149,7 @@ class LocalMcpProtocolTest {
         val list = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":7}"""), reader)!!
             .getJSONObject("result").getJSONArray("tools")
-        assertEquals(29, list.length())
+        assertEquals(33, list.length())
         assertFalse((0 until list.length()).any {
             list.getJSONObject(it).getString("name") == "get_mcp_audits"
         })
@@ -296,4 +296,19 @@ class LocalMcpProtocolTest {
         assertNull(LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"notifications/initialized"}""")))
     }
+    @Test fun incidentToolsRequireExactDeviceAndRejectPathOrUnknownArgs(){
+        val device=JSONObject().put("device_id","selected")
+        var calls=0
+        fun call(name:String,args:JSONObject)=LocalMcpProtocol.execute(
+            JSONObject().put("jsonrpc","2.0").put("id",1).put("method","tools/call")
+                .put("params",JSONObject().put("name",name).put("arguments",args)),
+            deviceIdentity=device,incidentReader={_,_->calls++;JSONObject().put("status","ok")})!!
+        assertEquals(-32602,call("list_incident_reports",JSONObject()).getJSONObject("error").getInt("code"))
+        assertEquals(-32602,call("list_incident_reports",JSONObject().put("device_id","other")).getJSONObject("error").getInt("code"))
+        assertEquals(-32602,call("read_incident_report",JSONObject().put("device_id","selected").put("report_id","../secret")).getJSONObject("error").getInt("code"))
+        assertEquals(-32602,call("list_incident_reports",JSONObject().put("device_id","selected").put("path","/sdcard")).getJSONObject("error").getInt("code"))
+        assertFalse(call("read_incident_report",JSONObject().put("device_id","selected").put("report_id","a".repeat(64))).has("error"))
+        assertEquals(1,calls)
+    }
+
 }

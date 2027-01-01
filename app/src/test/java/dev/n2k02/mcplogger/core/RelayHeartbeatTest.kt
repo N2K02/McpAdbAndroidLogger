@@ -86,4 +86,18 @@ class RelayHeartbeatTest {
         assertTrue(watch.onAvailable(2L))
         assertTrue(watch.available)
     }
+    @Test fun incidentScanRequiresAcceptedHealthyRouteAndStopsDuringBackoff(){
+        val h=RelayHeartbeat()
+        assertFalse(h.incidentScanAllowed(1000,900,240000,true,true))
+        h.onResult(true)
+        assertTrue(h.incidentScanAllowed(1000,900,240000,true,true))
+        assertFalse(h.incidentScanAllowed(1000,900,240000,false,true))
+        assertFalse(h.incidentScanAllowed(1000,900,240000,true,false))
+        assertFalse(h.incidentScanAllowed(241000,900,240000,true,true))
+        h.onResult(false)
+        assertFalse(h.incidentScanAllowed(1000,900,240000,true,true))
+        h.onResult(true);h.onNetworkChanged()
+        assertFalse(h.incidentScanAllowed(1000,900,240000,true,true))
+    }
+
 }
