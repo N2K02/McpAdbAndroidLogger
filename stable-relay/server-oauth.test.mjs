@@ -152,7 +152,7 @@ test("real OAuth consent and PKCE work with no phone; authenticated catalog requ
   const { access_token: token } = await tokenReply.json();
   assert.equal((await f.rpc("initialize", token)).status, 200);
   const catalog = await (await f.rpc("tools/list", token)).json();
-  assert.equal(catalog.result.tools.length, 34);
+  assert.equal(catalog.result.tools.length, 36);
   assert.ok(catalog.result.tools.slice(1).every(t => t.inputSchema.required.includes("device_id")));
   const list = await (await f.tool("list_devices", {}, token)).json();
   assert.deepEqual(JSON.parse(list.result.content[0].text), { devices: [] });
