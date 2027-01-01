@@ -1,4 +1,7 @@
 ## Experimental
+- Added: Automatic verified APK deployments with per-app release channels and installation history.
+- Added: Locally authorized MCP deployment status and update requests.
+- Changed: Emulator checks are manual; automatic APK builds retain compilation, tests, lint and signature checks.
 - Improved: Update status cards keep neutral backgrounds when checking, available, current or awaiting installation.
 - Improved: Error details use a neutral panel instead of a large colored warning background.
 - Improved: Status icons keep meaningful system accents while the text uses readable theme-matched colors.

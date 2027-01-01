@@ -124,6 +124,17 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", condition)
         self.assertNotIn('dependabot', condition)
 
+    def test_emulator_is_manual_and_cannot_publish(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertRegex(build, r"(?m)^  workflow_dispatch:$")
+        for name in ("Enable emulator virtualization", "Smoke-test signed minified APK on Android (cold-launch x3)"):
+            step = build.split("- name: " + name, 1)[1].split("\n      - name:", 1)[0]
+            self.assertIn("if: github.event_name == 'workflow_dispatch'", step)
+        publish = build.split("name: Publish stable or PR experimental release", 1)[1]
+        self.assertNotIn("workflow_dispatch", publish.split("if: ", 1)[1].splitlines()[0])
+        for check in ("testDebugUnitTest", "lintDebug", "assembleRelease", "apksigner", "verify-rust-apk.py", "verify-adb-native-apk.py"):
+            self.assertIn(check, build)
+
     def test_shizuku_only_direct_release_channels(self):
         workflows = ROOT / '.github/workflows'
         build = (workflows / 'build.yml').read_text()

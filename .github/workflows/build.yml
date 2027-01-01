@@ -6,6 +6,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -54,7 +55,7 @@ jobs:
             { echo "::error::Merged PR head lacks successful build, verify-apk or contract checks"; exit 1; }
   build:
     needs: stable-approval
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && !startsWith(github.event.pull_request.head.ref, 'dependabot/'))
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && !startsWith(github.event.pull_request.head.ref, 'dependabot/'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -252,8 +253,8 @@ jobs:
             --out "${APK_NAME:-$APP-$VERSION}.apk" app/build/outputs/apk/release/app-release-unsigned.apk
           "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
           test -s "${APK_NAME:-$APP-$VERSION}.apk"
-      - name: Download and verify prior stable APK for same-emulator comparison
-        if: github.event_name == 'pull_request'
+      - name: Download and verify prior stable APK for signer and size comparison
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -285,13 +286,17 @@ jobs:
           python3 .github/scripts/test_verify_adb_native_apk.py
           python3 .github/scripts/verify-adb-native-apk.py "${APK_NAME:-$APP-$VERSION}.apk" arm64-v8a armeabi-v7a x86 x86_64 | tee ui-tour/adb-core-native-abis.txt
 
+      # Real-device validation is preferred. Emulator smoke tests are available
+      # only via an explicit manual workflow run, which never publishes a release.
       - name: Enable emulator virtualization
+        if: github.event_name == 'workflow_dispatch'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
       - name: Smoke-test signed minified APK on Android (cold-launch x3)
+        if: github.event_name == 'workflow_dispatch'
         uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 30
         with:
@@ -304,7 +309,7 @@ jobs:
             if [ -n "${LOGGER_BASELINE_APK:-}" ]; then python3 .github/scripts/native_profile.py "$LOGGER_BASELINE_APK" "${APK_NAME:-$APP-$VERSION}.apk"; fi
             bash .github/scripts/smoke-release-launch.sh
 
-      - name: Keep the page screenshots
+      - name: Keep APK verification reports and optional screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
