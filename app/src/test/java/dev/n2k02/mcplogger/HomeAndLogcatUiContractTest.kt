@@ -20,9 +20,13 @@ class HomeAndLogcatUiContractTest {
         assertFalse(settings.contains("SettingsRow(\"Logs\""))
         val home = code("HomeDashboard.kt")
         assertFalse(home.contains("Recent logs"))
-        assertTrue(home.contains("Manual Logs"))
+        assertFalse(home.contains("Manual Logs"))
+        assertFalse(home.contains("Manual Logcat (Today)"))
+        assertFalse(home.contains("MonitorState.logs.collectAsState()"))
+        assertTrue(home.contains("LocalIssuesHomeCard(onIssues)"))
+        assertTrue(home.contains("MCP activity"))
         assertFalse(home.contains("Filter application"))
-        assertTrue(home.contains("MonitorState.captureStats.collectAsState()"))
+        assertFalse(home.contains("MonitorState.captureStats.collectAsState()"))
     }
 
     @Test fun filtersAndSafeExportAreAvailableInLogcat() {
@@ -40,7 +44,7 @@ class HomeAndLogcatUiContractTest {
         assertTrue(src.contains("Copy log entry"))
     }
 
-    @Test fun deviceLogcatClearIsConfirmedAndHomeStatsCanResetSeparately() {
+    @Test fun deviceLogcatClearIsConfirmedAndHomeOnlyResetsMcpStats() {
         val logcat = code("LogcatScreen.kt")
         assertTrue(logcat.contains("Clear all Android Logcat buffers?"))
         assertTrue(logcat.contains("LogMonitorService.CLEAR_DEVICE_LOGCAT"))
@@ -48,8 +52,9 @@ class HomeAndLogcatUiContractTest {
         assertTrue(logcat.contains("MCP audit history is not deleted"))
         assertTrue(logcat.contains("LogMonitorService.clear()"))
         val home = code("HomeDashboard.kt")
-        assertTrue(home.contains("Reset Home statistics"))
-        assertTrue(home.contains("LogMonitorService.resetHomeStatistics()"))
+        assertFalse(home.contains("Reset Home statistics"))
+        assertFalse(home.contains("LogMonitorService.resetHomeStatistics()"))
+        assertTrue(home.contains("MonitorState.resetMcpHomeStatistics()"))
         val service = code("core/LogMonitorService.kt")
         assertTrue(service.contains("DeviceLogcatReset.COMMAND"))
         assertTrue(service.contains("AdbCoordinator.verified.value"))
