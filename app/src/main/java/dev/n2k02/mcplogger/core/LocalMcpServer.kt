@@ -310,6 +310,10 @@ object LocalMcpServer {
                 var incidentDelivery:IncidentArchive.Delivery?=null
                 val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
                 val result = LocalMcpProtocol.execute(request,
+                    deploymentReader = { name, args ->
+                        if (name == "get_deployment_status") ExperimentalDeployments.status(context)
+                        else ExperimentalDeployments.queue(context, args.optString("package_name"), remoteRequest = true)
+                    },
                     incidentReader={name,args->
                         val store=IncidentArchiveDevice.store(context)
                         when(name){
@@ -396,7 +400,7 @@ object LocalMcpServer {
                     // A receipt becomes usable only after successful complete write.
                     runCatching{IncidentArchiveDevice.store(context).delivered(delivery)}
                 }
-                val incidentCall=request.optJSONObject("params")?.optString("name") in LocalMcpProtocol.incidentTools
+                val incidentCall=request.optJSONObject("params")?.optString("name") in (LocalMcpProtocol.incidentTools + LocalMcpProtocol.deploymentTools)
                 // Capture the same response payload prepared for and written to
                 // this authenticated MCP connection. No HTTP/OAuth headers saved.
                 McpAuditStore.record(context, agent,

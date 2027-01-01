@@ -8,7 +8,7 @@ internal object LocalMcpProtocol {
     const val VERSION = "2025-11-25"
     // Readable through the original get_device_status tool even when an MCP client
     // still has an old tools/list cache. Never starts a shell diagnostic.
-    const val CATALOG_REVISION = "2027-01-01-private-incident-reports-1"
+    const val CATALOG_REVISION = "2027-01-01-verified-deployment-1"
     private val names = listOf("get_device_status", "list_installed_apps", "get_live_logs",
         "search_logs", "get_crashes", "get_anrs", "get_cpu_usage",
         "get_frame_timing", "get_performance_snapshot", "get_decoder_surface_profile",
@@ -19,7 +19,9 @@ internal object LocalMcpProtocol {
         "get_diagnostic_correlation", "get_app_runtime", "get_app_ops",
         "get_app_services", "get_app_audio_state", "get_app_jobs", "get_thermal_state",
         "get_crash_triage", "get_device_capabilities", "list_incident_reports", "read_incident_report",
-        "ack_incident_review", "capture_health_incident")
+        "ack_incident_review", "capture_health_incident", "get_deployment_status", "queue_experimental_update")
+
+    internal val deploymentTools = setOf("get_deployment_status", "queue_experimental_update")
 
     internal val incidentTools = setOf("list_incident_reports","read_incident_report","ack_incident_review","capture_health_incident")
 
@@ -37,7 +39,8 @@ internal object LocalMcpProtocol {
                 performanceReader: ((String, JSONObject) -> JSONObject)? = null,
                 captureReader: ((DiagnosticLogcat.Options) -> List<LogEvent>)? = null,
                 deviceIdentity: JSONObject? = null,
-                incidentReader: ((String,JSONObject)->JSONObject)? = null): JSONObject? {
+                incidentReader: ((String,JSONObject)->JSONObject)? = null,
+                deploymentReader: ((String,JSONObject)->JSONObject)? = null): JSONObject? {
         val id = req.opt("id") ?: JSONObject.NULL
         val method = req.optString("method")
         if (req.optString("jsonrpc") != "2.0" || method.isEmpty())
@@ -75,7 +78,16 @@ internal object LocalMcpProtocol {
                             if(name=="ack_incident_review")require(args.optString("review_receipt").length in 32..100)
                             if(name=="capture_health_incident")require(PerformanceDiagnostics.validPackage(args.optString("package_name")))
                         }
-                        val output = if(name in incidentTools) {
+                        if (name in deploymentTools) {
+                            require(deviceIdentity != null && args.opt("device_id") is String &&
+                                args.optString("device_id") == deviceIdentity.optString("device_id"))
+                            val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name") else setOf("device_id")
+                            require(args.keys().asSequence().toSet() == allowed)
+                            if (name == "queue_experimental_update") require(args.opt("package_name") is String && DeploymentPolicy.allowedPackage(args.optString("package_name")))
+                        }
+                        val output = if (name in deploymentTools) {
+                            deploymentReader?.invoke(name,args) ?: throw IllegalStateException("Deployment unavailable")
+                        } else if(name in incidentTools) {
                             incidentReader?.invoke(name,args)?:throw IllegalStateException("Incident archive unavailable")
                         } else readTool(name, args,
                             auditReader, logsReader, appsReader, performanceReader, captureReader)
@@ -162,7 +174,9 @@ internal object LocalMcpProtocol {
             "List bounded local private incident report metadata; explicit selected phone, no new capture",
             "Read one complete structured incident report; receipt is only valid after a complete response",
             "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
-            "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence"
+            "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
+            "Read local experimental deployment status and explicitly approved target packages",
+            "Queue a verified green experimental APK update for an explicitly approved package on the selected phone; requires separate local deployment consent"
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->
@@ -244,6 +258,10 @@ internal object LocalMcpProtocol {
                     }
                     if(name=="ack_incident_review")fields.put("review_receipt",JSONObject().put("type","string").put("description","Receipt from a successfully read complete report"))
                 }
+                if (name in deploymentTools) {
+                    fields.put("device_id", JSONObject().put("type", "string").put("description", "Exact selected device_id from device status"))
+                    if (name == "queue_experimental_update") fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact locally approved installed app package"))
+                }
                 val schema = JSONObject().put("type", "object").put("properties", fields)
                     .put("additionalProperties", false)
                 if(name in incidentTools){
@@ -253,6 +271,7 @@ internal object LocalMcpProtocol {
                     if(name=="capture_health_incident")required.put("package_name")
                     schema.put("required",required)
                 }
+                if (name in deploymentTools) schema.put("required", JSONArray().put("device_id").apply { if (name == "queue_experimental_update") put("package_name") })
                 if (name == "search_logs") schema.put("required", JSONArray().put("query"))
                 if (name in setOf("get_frame_timing", "get_decoder_surface_profile", "get_app_runtime", "get_app_ops",
                         "get_app_services", "get_app_audio_state", "get_app_jobs"))

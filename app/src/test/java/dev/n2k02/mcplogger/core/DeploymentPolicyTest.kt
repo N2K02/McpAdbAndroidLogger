@@ -1,0 +1,60 @@
+package dev.n2k02.mcplogger.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class DeploymentPolicyTest {
+    private val target = DeploymentTarget("AIDX","com.aidx.app")
+    private val head = "a".repeat(40)
+    private val built = "b".repeat(40)
+    private val hash = "c".repeat(64)
+    private fun release() = JSONObject().put("draft",false).put("prerelease",true)
+        .put("tag_name","experimental-pr-6-run-98")
+        .put("body","Version code: 100098\n_Built from `bbbbbbb`_")
+        .put("assets",JSONArray().put(JSONObject().put("name","AIDX.apk").put("state","uploaded")
+            .put("size",1000L).put("digest","sha256:$hash")
+            .put("browser_download_url","https://github.com/N2K02/AIDX/releases/download/experimental-pr-6-run-98/AIDX.apk")))
+    private fun run() = JSONObject().put("name","Build APK").put("event","pull_request")
+        .put("status","completed").put("conclusion","success").put("run_number",98).put("head_sha",head)
+    private fun commit() = JSONObject().put("sha",built).put("parents",JSONArray().put(JSONObject().put("sha",head)))
+    @Test fun onlyLocallyApprovedNonCriticalTargets() {
+        assertEquals(listOf(target),DeploymentPolicy.targets("N2K02/AIDX=com.aidx.app"))
+        for(pkg in listOf("dev.n2k02.mcplogger","dev.n2k02.localadb","dev.n2k02.nshield","moe.shizuku.privileged.api","com.aidx.app;id")) {
+            assertFalse(DeploymentPolicy.allowedPackage(pkg))
+        }
+        for(text in listOf("other/AIDX=com.aidx.app","../AIDX=com.aidx.app","AIDX=com.aidx.app\nB=com.aidx.app")) {
+            assertTrue(runCatching{DeploymentPolicy.targets(text)}.isFailure)
+        }
+    }
+    @Test fun requiresNewerExactVerifiedAssetAndGreenBuild() {
+        val valid=DeploymentPolicy.release(target,release(),100097)!!
+        assertEquals(100098L,valid.version)
+        assertTrue(DeploymentPolicy.green(valid,run(),head,commit()))
+        assertNull(DeploymentPolicy.release(target,release(),100098))
+        assertNull(DeploymentPolicy.release(target,release().put("prerelease",false),1))
+        assertNull(DeploymentPolicy.release(target,release().put("draft",true),1))
+        val bad=release();bad.getJSONArray("assets").getJSONObject(0).put("digest","")
+        assertNull(DeploymentPolicy.release(target,bad,1))
+        val external=release();external.getJSONArray("assets").getJSONObject(0).put("browser_download_url","https://example.org/AIDX.apk")
+        assertNull(DeploymentPolicy.release(target,external,1))
+        assertFalse(DeploymentPolicy.green(valid,run().put("conclusion","failure"),head,commit()))
+        assertFalse(DeploymentPolicy.green(valid,run().put("status","in_progress"),head,commit()))
+        assertFalse(DeploymentPolicy.green(valid,run().put("run_number",99),head,commit()))
+        assertFalse(DeploymentPolicy.green(valid,run(),head,commit().put("parents",JSONArray())))
+    }
+    @Test fun remoteQueueCannotSupplyUrlOrSelectAnotherDevice() {
+        var calls=0
+        fun call(args:JSONObject):JSONObject=LocalMcpProtocol.execute(JSONObject().put("jsonrpc","2.0").put("id",1)
+            .put("method","tools/call").put("params",JSONObject().put("name","queue_experimental_update").put("arguments",args)),
+            deviceIdentity=JSONObject().put("device_id","phone"),
+            deploymentReader={_,_->calls++;JSONObject().put("status","queued")})!!
+        val good=JSONObject().put("device_id","phone").put("package_name","com.aidx.app")
+        assertFalse(call(good).has("error"))
+        assertEquals(-32602,call(JSONObject(good.toString()).put("url","https://example.org/a.apk")).getJSONObject("error").getInt("code"))
+        assertEquals(-32602,call(JSONObject(good.toString()).put("device_id","other")).getJSONObject("error").getInt("code"))
+        assertEquals(-32602,call(JSONObject(good.toString()).put("package_name","dev.n2k02.localadb")).getJSONObject("error").getInt("code"))
+        assertEquals(1,calls)
+    }
+}

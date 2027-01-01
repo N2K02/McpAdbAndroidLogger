@@ -929,5 +929,60 @@
         "type": "oauth2"
       }
     ]
+  },
+  {
+    "description": "Read local experimental deployment status and explicitly approved target packages",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id"
+      ]
+    },
+    "name": "get_deployment_status",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Queue a verified green experimental APK update for an explicitly approved package on the selected phone; requires separate local deployment consent",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact locally approved installed app package"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "package_name"
+      ]
+    },
+    "name": "queue_experimental_update",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
   }
 ]
