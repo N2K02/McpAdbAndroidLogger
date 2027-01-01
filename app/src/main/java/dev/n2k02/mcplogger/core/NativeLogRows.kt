@@ -36,6 +36,17 @@ internal object NativeLogRows {
         } catch (_: LinkageError) { null }
     }
 
+    @JvmStatic private external fun frameTrendNative(rows: LongArray, budget: Long): Int
+    internal fun frameTrend(rows: LongArray, budget: Long): Int? {
+        if (rows.size != 180 || !available) return null
+        return try {
+            frameTrendNative(rows, budget).takeIf { packed ->
+                packed ushr 24 in 0..1 && (packed and 255) <= 30 &&
+                    (packed ushr 8 and 255) <= 30 && (packed ushr 16 and 255) <= 30
+            }
+        } catch (_: LinkageError) { null }
+    }
+
     @JvmStatic private external fun scan(input: String): IntArray?
     @JvmStatic private external fun incidentDueNative(rows:LongArray,wall:Long,elapsed:Long,boot:Long):IntArray?
     internal fun incidentDue(rows:LongArray,now:IncidentClock):IntArray? {

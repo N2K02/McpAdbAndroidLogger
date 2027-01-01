@@ -37,6 +37,27 @@ class DiagnosticNativeBatchTest {
         assertNull(NativeLogRows.thermalPeaks(LongArray(4098)))
     }
 
+    @Test fun nativeTrendUsesLatestNinetyFramesAndRejectsSingleBursts() {
+        requireHost()
+        fun report(middle: Int, last: Int, gap: Boolean = false): org.json.JSONObject {
+            val raw = buildString {
+                appendLine("Flags,IntendedVsync,FrameCompleted")
+                for (i in -15 until 90) {
+                    val start = (i + 16) * 40_000_000L + if (gap && i >= 45) 2_000_000_000L else 0L
+                    val slow = i < 0 || i in 30 until 30 + middle || i in 60 until 60 + last
+                    val end = start + if (slow) 30_000_000L else 10_000_000L
+                    appendLine("0,$start,$end")
+                }
+            }
+            return PerformanceDiagnostics.parseFrames(raw, "com.example.test")
+        }
+        val trend = report(6,12).getJSONObject("frame_trend")
+        assertEquals("[0,6,12]", trend.getJSONArray("slow_counts").toString())
+        assertTrue(trend.getBoolean("slow_share_increased"))
+        assertFalse(report(30,5).getJSONObject("frame_trend").getBoolean("slow_share_increased"))
+        assertTrue(report(30,30,true).isNull("frame_trend"))
+    }
+
     private fun row(i:Int,time:Long,tag:String,message:String,pid:String,uid:String)=
         LogEvent(i.toLong(),time,uid,pid,"E",tag,message,"synthetic raw only")
     private fun incidentRows(n:Int, markers:Int):List<LogEvent> {

@@ -348,3 +348,4 @@ mod battery;
 mod pressure;
 
 mod thermal;
+mod frame_trend;

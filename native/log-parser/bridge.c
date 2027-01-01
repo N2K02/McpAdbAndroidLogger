@@ -181,3 +181,14 @@ JNIEXPORT jlongArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_thermal
     if(result)(*env)->SetLongArrayRegion(env,result,0,4,out);
     return result;
 }
+
+extern int32_t n2k02_frame_trend(const int64_t*,size_t,int64_t);
+JNIEXPORT jint JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_frameTrendNative(
+    JNIEnv *env,jclass clazz,jlongArray rows,jlong budget) {
+    (void)clazz;
+    if(!rows || (*env)->GetArrayLength(env,rows)!=180)return -1;
+    jlong values[180];
+    (*env)->GetLongArrayRegion(env,rows,0,180,values);
+    if((*env)->ExceptionCheck(env))return -1;
+    return n2k02_frame_trend((const int64_t*)values,180,(int64_t)budget);
+}
