@@ -112,6 +112,30 @@ internal object IncidentArchiveDevice {
         return added
     }
 
+    @Synchronized fun reserveHealthAttempt(c:Context,now:Long):Boolean {
+        if(!automaticAllowed(c))return false
+        val p=prefs(c)
+        if(!IncidentScanGate.attemptAllowed(p.getLong("local_health_attempt_ms",0),now))return false
+        return runCatching{p.edit().putLong("local_health_attempt_ms",now).commit()}.getOrDefault(false)
+    }
+
+    @Synchronized fun captureLocalHealth(c:Context,kind:LocalHealthPolicy.Kind,now:Long,started:Long,health:JSONObject):Int {
+        if(!automaticAllowed(c)||now<=0||started !in 0..now)return 0
+        val p=prefs(c);val key="local_health_last_"+kind.name
+        if(!LocalHealthPolicy.cooldownAllowed(p.getLong(key,0),now))return 0
+        // Reserve before writing evidence so a restart/full archive cannot cause alert storms.
+        if(!p.edit().putLong(key,now).commit())return 0
+        return store(c).append(listOf(JSONObject()
+            .put("id",IncidentEvidence.digest("local_health|${kind.name}|$now"))
+            .put("kind","health").put("event_at_ms",now).put("captured_at_ms",now)
+            .put("signature",kind.signature).put("package_name",JSONObject.NULL)
+            .put("app_attribution","unknown").put("source","opt_in_local_health")
+            .put("window_start_ms",started).put("window_end_ms",now)
+            .put("health",health)
+            .put("coverage","Bounded local observation window; missing signals are unavailable.")
+            .put("cause_note","Device-level anomaly indicator, not a proven app or root cause.")))
+    }
+
     @Synchronized fun appendHealth(c:Context,report:JSONObject):Int =
         if(enabled(c))store(c).append(listOf(report)) else 0
 }

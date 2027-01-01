@@ -93,3 +93,14 @@ JNIEXPORT jlongArray JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_crashTr
     if (result) (*env)->SetLongArrayRegion(env,result,0,count,out);
     return result;
 }
+
+extern int32_t n2k02_health_flags(const int64_t*,size_t);
+JNIEXPORT jint JNICALL Java_dev_n2k02_mcplogger_core_NativeLogRows_healthFlagsNative(
+    JNIEnv *env,jclass clazz,jlongArray values) {
+    (void)clazz;
+    if(!values||(*env)->GetArrayLength(env,values)!=10)return -1;
+    jlong input[10];
+    (*env)->GetLongArrayRegion(env,values,0,10,input);
+    if((*env)->ExceptionCheck(env))return -1;
+    return n2k02_health_flags((const int64_t*)input,10);
+}

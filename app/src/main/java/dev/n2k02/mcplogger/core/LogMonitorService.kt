@@ -544,6 +544,7 @@ class LogMonitorService : Service() {
                 }
                 coroutineScope {
                     if (Build.VERSION.SDK_INT >= 29) launch { observeLocalThermal() }
+                    launch { LocalHealthMonitor(applicationContext,::localIncidentEnabled,::readLocalHealthShell,::showIncidentAlert).run() }
                     while (isActive && localIncidentEnabled()) {
                         val attempted = scanLocalIncidents()
                         delay(if (attempted) IncidentScanGate.INTERVAL_MS else 60_000L)
@@ -593,6 +594,19 @@ class LogMonitorService : Service() {
                 if (added > 0) showIncidentAlert()
             }
             return true
+        } finally { readLock.unlock() }
+    }
+
+    /** Reuse verified local transport only, never connect or contend with a user request. */
+    private suspend fun readLocalHealthShell(command:String,timeout:Long):String? {
+        if(!localIncidentEnabled()||!localShellReady()||MonitorState.active.value||
+            MonitorState.mcpToolsInFlight.value.isNotEmpty()||MonitorState.clearingDeviceLogcat.value||
+            !readLock.tryLock())return null
+        try {
+            if(!localIncidentEnabled()||!localShellReady()||MonitorState.active.value||
+                MonitorState.mcpToolsInFlight.value.isNotEmpty()||MonitorState.clearingDeviceLogcat.value)return null
+            val value=withTimeoutOrNull(timeout+500L){AdbTransport.exec(command,timeout).getOrNull()}
+            return value?.takeIf{localIncidentEnabled()&&localShellReady()}
         } finally { readLock.unlock() }
     }
 

@@ -45,13 +45,16 @@ internal class IncidentArchive(
         "app_frames","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
     private val healthFields=setOf("app_cpu_percent_sum","app_pss_kib","device_available_ram_kib","device_swap_used_kib",
         "battery_level_percent","battery_temperature_c","thermal_status_code","on_battery_ms_since_charge",
-        "screen_off_ms_since_charge","statistics_started_at","app_estimated_mah_since_charge","app_cpu_ms_since_charge","app_battery_attribution")
+        "screen_off_ms_since_charge","statistics_started_at","app_estimated_mah_since_charge","app_cpu_ms_since_charge","app_battery_attribution",
+        "observation_ms","battery_drop_percent","battery_percent_per_hour","device_cpu_busy_percent",
+        "device_awake_ms","device_available_ram_percent","device_ram_start_percent","max_uid_partial_wakelock_ms",
+        "screen_off_observed_ms","on_battery_observed_ms")
     private fun validReport(report:JSONObject):Boolean {
         if(!report.keys().asSequence().all{it in fields}||!idPattern.matches(report.optString("id"))||
             report.optString("kind") !in setOf("java_crash","native_crash","anr","health")||
             !report.optString("signature").matches(Regex("[A-Za-z0-9_.$]{1,150}"))||
             report.optLong("event_at_ms",-1)<0||report.optLong("captured_at_ms",-1)<0)return false
-        if(report.optString("source") !in setOf("existing_logcat_read","opt_in_heartbeat_crash_scan","opt_in_local_crash_scan","opt_in_local_thermal","existing_read_only_device_diagnostics","synthetic_fixture"))return false
+        if(report.optString("source") !in setOf("existing_logcat_read","opt_in_heartbeat_crash_scan","opt_in_local_crash_scan","opt_in_local_thermal","opt_in_local_health","existing_read_only_device_diagnostics","synthetic_fixture"))return false
         if(listOf("event_at_ms","captured_at_ms","matched_context_rows","window_start_ms","window_end_ms").any{key->
             report.has(key)&&((report.opt(key) as? Number)?.toLong()?.let{it>=0}!=true)
         })return false
@@ -64,10 +67,12 @@ internal class IncidentArchive(
         if(report.has("coverage")&&report.optString("coverage") !in setOf(
             "Bounded retained Logcat; missing evidence may be overwritten or unavailable",
             "Sequential short snapshots and cumulative Android estimates; null means unavailable.",
-            "Android thermal status callback; no app attribution."))return false
+            "Android thermal status callback; no app attribution.",
+            "Bounded local observation window; missing signals are unavailable."))return false
         if(report.has("cause_note")&&report.optString("cause_note") !in setOf("Observed symptom or exception, not a proven root cause",
             "CPU sample is not a sustained average. Cumulative energy is not current watts or proof of cause.",
-            "Observed thermal severity, not a proven root cause."))return false
+            "Observed thermal severity, not a proven root cause.",
+            "Device-level anomaly indicator, not a proven app or root cause."))return false
         val health=report.optJSONObject("health")
         if(report.has("health")&&(health==null||!health.keys().asSequence().all{key->
             key in healthFields && if(key=="app_battery_attribution")health.optString(key) in setOf("shared_uid_unknown","not_available_in_bounded_estimates","android_uid_estimate")
@@ -215,5 +220,5 @@ internal class IncidentArchive(
         if(now.wall<delivered||now.wall-delivered>RECEIPT_TTL)return JSONObject().put("status","review_receipt_expired")
         r.marked=now;persist(s);return metadata(r)
     }
-    @Synchronized fun clearOwned(){save(encoded(State(cutoff=clock().wall.coerceAtLeast(0))))}
+    @Synchronized fun clearOwned(){persist(State(cutoff=clock().wall.coerceAtLeast(0)))}
 }

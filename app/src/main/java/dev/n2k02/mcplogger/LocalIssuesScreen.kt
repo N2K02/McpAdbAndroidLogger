@@ -42,7 +42,13 @@ private fun JSONObject.issueTitle():String = when(optString("kind")) {
     "java_crash" -> "App crash"
     "native_crash" -> "Native crash"
     "anr" -> "App not responding"
-    else -> if(optString("source")=="opt_in_local_thermal") "Thermal warning" else "Health snapshot"
+    else -> when(optString("signature")){
+        "device_battery_drain" -> "Screen-off battery drain"
+        "device_cpu_activity" -> "Screen-off CPU activity"
+        "device_memory_pressure" -> "Persistent low memory"
+        "device_partial_wakelock" -> "Extended partial wakelock"
+        else -> if(optString("source")=="opt_in_local_thermal") "Thermal warning" else "Health snapshot"
+    }
 }
 
 private fun timeLabel(value:Long):String =
@@ -175,7 +181,7 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Column(Modifier.weight(1f)){
                                     Text("Automatic local checks",style=MaterialTheme.typography.bodyMedium)
-                                    Text("Crash, ANR and severe thermal events",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Crashes, ANRs, thermal and health anomalies",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(checked=automatic,enabled=enabled,onCheckedChange={IncidentArchiveDevice.setPeriodic(app,it)})
                             }
@@ -253,7 +259,7 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
                 }
                 Column(Modifier.weight(1f)){
                     Text(row.issueTitle(),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                    Text(if(row.optString("source")=="opt_in_local_thermal")"Device thermal event" else if(row.isNull("package_name"))"App attribution unavailable" else row.optString("package_name"),
+                    Text(if(row.optString("source")=="opt_in_local_thermal")"Device thermal event" else if(row.optString("source")=="opt_in_local_health")"Device-level observation" else if(row.isNull("package_name"))"App attribution unavailable" else row.optString("package_name"),
                         style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis,
                         color=colors.onSurfaceVariant)
                 }

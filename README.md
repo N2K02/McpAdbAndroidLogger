@@ -651,3 +651,15 @@ payloads. No automated review acknowledgement by the app itself.
 The stable-relay source catalog includes these tools; live Worker deployment
 requires separate authorized deployment and verification. Older remote catalog
 caches need refresh. Physical battery/retention coverage is not measured.
+
+### Local health anomaly detection
+
+While automatic local checks are enabled and the existing service is running,
+Logger takes sparse local health samples at most every 15 minutes. Unplugged,
+continuously screen-off observations can flag battery drain or CPU activity;
+repeated low-memory readings can flag pressure. A suspicious battery/CPU window
+may request two bounded Android aggregate wakelock counter snapshots, with
+counter-reset and screen-off coverage checks. No app cause is guessed. Missing
+privilege, unavailable counters, charging, screen changes and long gaps suppress
+unsupported conclusions. Six-hour per-category cooldowns limit repeat reports.
+No new wake lock, remote polling, automatic upload or AI invocation is added.

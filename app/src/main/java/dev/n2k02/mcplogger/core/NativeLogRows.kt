@@ -33,6 +33,11 @@ internal object NativeLogRows {
         val result=try{incidentDueNative(rows,now.wall,now.elapsed,now.boot)}catch(_:LinkageError){return null}
         return result?.takeIf{it.size==rows.size/3&&it.all{v->v in 0..1}}
     }
+    @JvmStatic private external fun healthFlagsNative(values:LongArray):Int
+    internal fun healthFlags(values:LongArray):Int? {
+        if(values.size!=10||!available)return null
+        return try { healthFlagsNative(values).takeIf{it in 0..15} } catch(_:LinkageError){null}
+    }
     @JvmStatic private external fun crashTriageNative(keys:IntArray,times:LongArray,limit:Int):LongArray?
 
     /** Primitive identities and timestamps only; no user text or app identifiers cross JNI. */
