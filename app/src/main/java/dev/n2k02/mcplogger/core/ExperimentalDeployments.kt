@@ -25,7 +25,7 @@ import java.security.MessageDigest
 internal object ExperimentalDeployments {
     private const val PREFS = "experimental_deployments"
     private val wake = Channel<Unit>(Channel.CONFLATED)
-    private data class Request(val remote: Boolean, val url: String?)
+    private data class Request(val remote: Boolean, val url: String?, val deadline: Long = android.os.SystemClock.elapsedRealtime() + 24 * 60 * 60 * 1000L)
     private val queued = linkedMapOf<String,Request>()
     private val loop = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var transfer: VerifiedUpdateSession? = null
@@ -52,7 +52,7 @@ internal object ExperimentalDeployments {
     @Synchronized fun setApproval(c: Context, target: DeploymentTarget, approved: Boolean) {
         if (approved) {
             val info = c.packageManager.getApplicationInfo(target.packageName, 0)
-            require(info.flags and ApplicationInfo.FLAG_SYSTEM == 0 && c.packageManager.getLaunchIntentForPackage(target.packageName) != null)
+            require(info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 && c.packageManager.getLaunchIntentForPackage(target.packageName) != null)
         }
         val next = DeploymentPolicy.approvedTargets(targets(c),target,approved)
         val edit = prefs(c).edit().putString("targets",next.joinToString("\n") { "${it.repository}=${it.packageName}" })
@@ -65,7 +65,7 @@ internal object ExperimentalDeployments {
     }
     @Synchronized fun setControls(c: Context, on: Boolean, remoteOn: Boolean) = configure(c,config(c),on,remoteOn)
     @Synchronized fun configure(c: Context, text: String, on: Boolean, remoteOn: Boolean) {
-        val targets = DeploymentPolicy.targets(text)
+        DeploymentPolicy.targets(text)
         // No approved targets is a safe idle state.
         check(prefs(c).edit().putString("targets",text).putBoolean("enabled",on).putBoolean("remote",remoteOn).commit())
         cancelTransfer()
@@ -93,6 +93,7 @@ internal object ExperimentalDeployments {
     fun status(c: Context, includeHistory: Boolean = false): JSONObject = JSONObject().put("enabled",enabled(c)).put("remote_enabled",remote(c))
         .put("activity",current.value).apply {
             if (includeHistory || remote(c)) {
+                put("queued_packages",JSONArray(synchronized(queued) { queued.keys.toList() }))
                 put("targets",JSONArray().apply { targets(c).forEach { t ->
                     put(JSONObject().put("repository",DeploymentPolicy.fullRepository(t.repository)).put("package_name",t.packageName)
                         .put("channel",t.channel.name.lowercase()).put("approved",true).put("eligible_for_mcp",remote(c) && t.channel != ReleaseChannel.DISABLED).put("last_check",prefs(c).getString("check:${t.packageName}","Not checked")))
@@ -127,8 +128,19 @@ internal object ExperimentalDeployments {
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { checkResult(c,target,e.message?.takeIf { it in SAFE_REASONS } ?: e.javaClass.simpleName) }
                     finally { current.value = "Idle" }
-                } else if (target != null && request != null) checkResult(c,target,"Deferred: device locked or consent unavailable")
-                // Limit public GitHub metadata requests to one target per five minutes.
+                } else if (target != null && request != null) {
+                    val pending = request.second
+                    if (pending.deadline > android.os.SystemClock.elapsedRealtime() && target in targets(c) &&
+                        (if (pending.remote) remote(c) else enabled(c))) {
+                        synchronized(queued) { if (!queued.containsKey(target.packageName)) queued[target.packageName] = pending }
+                        checkResult(c,target,"Waiting for device readiness")
+                        withTimeoutOrNull(30_000L) { wake.receive() }
+                        continue
+                    }
+                    checkResult(c,target,"Request expired or no longer authorized")
+                }
+                // Drain explicit requests before returning to rate-limited discovery.
+                if (synchronized(queued) { queued.isNotEmpty() }) continue
                 withTimeoutOrNull(300_000L) { wake.receive() }
             }
         } finally { cancelTransfer(); loop.set(false); current.value = "Idle" }
@@ -196,7 +208,7 @@ internal object ExperimentalDeployments {
     private suspend fun deploy(c: Context,t: DeploymentTarget,explicit: Boolean,remoteRequest: Boolean,apkUrl: String?) {
         current.value = "Checking ${t.repository}"
         val installed = try { packageInfo(c,t.packageName) } catch (_: PackageManager.NameNotFoundException) { error("App is not installed") }
-        check(installed.applicationInfo?.let { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 } == true &&
+        check(installed.applicationInfo?.let { it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 } == true &&
             c.packageManager.getLaunchIntentForPackage(t.packageName) != null) { "App is not installed" }
         val shizuku = ShizukuHostAdapter.current()?.takeIf { it.state.value.connected } ?: error("Shizuku not ready")
         val r = find(c,t,version(installed),apkUrl) ?: run { checkResult(c,t,"No newer ${t.channel.label.lowercase()} APK"); return }
