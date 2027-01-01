@@ -152,6 +152,26 @@ private class ShizukuBridge(context: Context) {
         }
     }
 
+    suspend fun deploy(packageName: String, file: java.io.File): String {
+        accessFailure()?.let { error(it.message) }
+        val service = binder?.takeIf { it.isBinderAlive } ?: error("Shizuku disconnected")
+        return withContext(Dispatchers.IO) {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    data.writeInterfaceToken(ShizukuShellService.DESCRIPTOR)
+                    data.writeString(packageName)
+                    data.writeLong(file.length())
+                    fd.writeToParcel(data, 0)
+                    check(service.transact(ShizukuShellService.TRANSACTION_DEPLOY, data, reply, 0))
+                    reply.readException()
+                    checkNotNull(reply.readString())
+                }
+            } finally { reply.recycle(); data.recycle() }
+        }
+    }
+
     private fun disconnectLocked() {
         binder = null
         if (bound) {
@@ -233,6 +253,13 @@ class ShizukuSession(context: Context, private val preferences: ShizukuPreferenc
             throw SecurityException("Shizuku is not shell UID 2000")
         }
         bridge.execute(command, timeoutMs)
+    }
+
+    internal suspend fun deployVerified(packageName: String, file: java.io.File, permitted: () -> Boolean): String = lock.withLock {
+        check(!quit && !preferences.manuallyStopped() && _state.value.connected)
+        check(bridge.execute("id -u", 3_000L).trim() == "2000")
+        check(permitted()) { "Deployment consent revoked" }
+        bridge.deploy(packageName, file)
     }
 
     suspend fun disconnectIdle() = lock.withLock {
