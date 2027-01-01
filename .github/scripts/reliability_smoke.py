@@ -64,13 +64,35 @@ def tap(label):
     ui.tap(node)
 
 
-def capture_layout(title, name):
+def navigation_node(tree, label, package, width, height):
+    # Android's system navigation also exposes a control named "Home".
+    # Only accept the unique exact label in Logger's own bottom navigation.
+    found = [n for n in matching(tree, label, height * 3 // 4, height)
+             if n.get("package") == package and n.get("enabled") == "true"
+             and 0 <= bounds(n)[0] < bounds(n)[2] <= width]
+    return found[0] if len(found) == 1 else None
+
+
+def tap_nav(label, package):
+    assert label in NAV, f"Unknown navigation label: {label}"
+    w, h = screen()
+    end = time.monotonic() + 15
+    while True:
+        target = navigation_node(ui.nodes(), label, package, w, h)
+        if target is not None:
+            ui.tap(target)
+            return
+        assert time.monotonic() < end, f"Missing/ambiguous Logger navigation control: {label}"
+        time.sleep(0.4)
+
+
+def capture_layout(title, name, package):
     w, h = screen()
     # Compose/UIAutomator can settle one frame after navigation.
     deadline = time.monotonic() + 8
     while True:
         try:
-            layout(ui.nodes(), title, w, h)
+            layout([n for n in ui.nodes() if n.get("package") == package], title, w, h)
             break
         except AssertionError:
             if time.monotonic() >= deadline:
@@ -149,32 +171,33 @@ def main(package):
         baseline["launches"].append({k: int(v) for k, v in
             re.findall(r"(TotalTime|WaitTime):\s*(\d+)", path.read_text())})
     ui.adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
-    tap("Home")
-    capture_layout("Home", "reliability-home")
-    tap("Audits")
-    capture_layout("MCP audits", "reliability-audits")
-    tap("Logs")
-    capture_layout("Android Logcat", "reliability-logs")
-    tap("Settings")
-    capture_layout("Settings", "reliability-settings")
+    await_state(lambda: app_resumed(package), 20, "Logger did not resume before layout checks")
+    tap_nav("Home", package)
+    capture_layout("Home", "reliability-home", package)
+    tap_nav("Audits", package)
+    capture_layout("MCP audits", "reliability-audits", package)
+    tap_nav("Logs", package)
+    capture_layout("Android Logcat", "reliability-logs", package)
+    tap_nav("Settings", package)
+    capture_layout("Settings", "reliability-settings", package)
     tap("Local issues")
-    capture_layout("Local issues", "reliability-local-issues")
+    capture_layout("Local issues", "reliability-local-issues", package)
     ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("Connection")
-    capture_layout("Connection", "reliability-connection")
+    capture_layout("Connection", "reliability-connection", package)
     ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("MCP connection")
-    capture_layout("MCP connection", "reliability-mcp")
+    capture_layout("MCP connection", "reliability-mcp", package)
     ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("About & updates")
-    capture_layout("About & updates", "reliability-updates")
+    capture_layout("About & updates", "reliability-updates", package)
     # Large text screenshot and semantic containment check. Restore emulator
     # state even on failure; screenshot is a visual baseline, not WCAG proof.
     try:
         ui.adb("shell", "settings", "put", "system", "font_scale", "1.3")
         time.sleep(2)
-        tap("Settings")
-        capture_layout("Settings", "reliability-settings-font130")
+        tap_nav("Settings", package)
+        capture_layout("Settings", "reliability-settings-font130", package)
     finally:
         if old_scale == "null":
             ui.adb("shell", "settings", "delete", "system", "font_scale")
@@ -187,18 +210,18 @@ def main(package):
         for night in ("yes", "no"):
             ui.adb("shell", "cmd", "uimode", "night", night)
             time.sleep(2)
-            tap("Settings")
-            capture_layout("Settings", f"reliability-settings-night-{night}")
+            tap_nav("Settings", package)
+            capture_layout("Settings", f"reliability-settings-night-{night}", package)
     finally:
         ui.adb("shell", "cmd", "uimode", "night", old_night.group(1))
         time.sleep(2)
-    tap("Home")
+    tap_nav("Home", package)
     ui.adb("forward", "tcp:18765", "tcp:8765")
     try:
         await_state(lambda: service_records(package) == 1 and probe() == "ok", 30,
                     "precondition: actual foreground MCP was not available")
         baseline["running_pss_kb"] = pss(package)
-        tap("Quit")
+        tap_nav("Quit", package)
         start = time.monotonic()
         await_state(lambda: service_records(package) == 0 and probe() == "closed" and not app_resumed(package),
                     20, "Quit did not stop service, local listener and foreground activity")
@@ -216,7 +239,7 @@ def main(package):
         ui.adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
         await_state(lambda: service_records(package) == 1 and probe() == "ok", 30,
                     "MCP did not recover after explicit reopen")
-        tap("Quit")
+        tap_nav("Quit", package)
         await_state(lambda: service_records(package) == 0 and probe() == "closed", 20,
                     "second Quit failed")
         baseline["scope"] = "API35 emulator, signed release, no physical battery or privileged real-device claim"
