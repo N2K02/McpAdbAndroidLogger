@@ -5,7 +5,7 @@ import org.junit.Test
 import java.io.File
 
 class LoggerNavigationTest {
-    private val settingsPages = listOf(Page.SHIZUKU, Page.BRIDGE, Page.UPDATES)
+    private val settingsPages = listOf(Page.SHIZUKU, Page.BRIDGE, Page.LOCAL_ISSUES, Page.UPDATES)
 
     @Test fun settingsDetailsBackToSettingsThenHome() {
         for (destination in settingsPages) {
@@ -43,6 +43,18 @@ class LoggerNavigationTest {
         val adb = LoggerNavigation().open(Page.SHIZUKU)
         assertTrue(adb.homeSelected)
         assertEquals(LoggerNavigation(), adb.back())
+    }
+
+    @Test fun localIssuesBackToItsActualEntryPoint() {
+        for (root in listOf(Page.HOME, Page.LOGS, Page.SETTINGS)) {
+            val nav=LoggerNavigation().open(root)
+            val issues=nav.open(Page.LOCAL_ISSUES)
+            assertEquals(root,issues.parent)
+            assertEquals(nav,issues.back())
+            assertEquals(root==Page.LOGS,issues.logsSelected)
+            assertEquals(root==Page.SETTINGS,issues.settingsSelected)
+            assertEquals(root==Page.HOME,issues.homeSelected)
+        }
     }
 
     @Test fun homeLeavesBackToAndroid() {

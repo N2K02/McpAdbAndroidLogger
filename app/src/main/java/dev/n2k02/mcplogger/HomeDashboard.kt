@@ -26,6 +26,7 @@ internal fun HomeDashboard(
     onLogs: () -> Unit,
     onAdb: () -> Unit,
     onMcp: () -> Unit,
+    onIssues: () -> Unit = {},
 ) {
     val active by MonitorState.active.collectAsState()
     val inFlight by MonitorState.mcpToolsInFlight.collectAsState()
@@ -65,6 +66,8 @@ internal fun HomeDashboard(
                     HomeBadgePolicy.mcp(tunnel, mcpActive), Modifier.weight(1f), onMcp)
             }
         }
+
+        LocalIssuesHomeCard(onIssues)
 
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

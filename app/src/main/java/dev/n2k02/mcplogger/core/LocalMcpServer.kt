@@ -317,6 +317,8 @@ object LocalMcpServer {
                                 .put("capture_enabled",IncidentArchiveDevice.enabled(context))
                                 .put("heartbeat_checks_enabled",IncidentArchiveDevice.periodic(context))
                                 .put("last_successful_heartbeat_scan_ms",IncidentArchiveDevice.lastScan(context))
+                                .put("local_checks_enabled",IncidentArchiveDevice.periodic(context))
+                                .put("last_successful_local_scan_ms",IncidentArchiveDevice.lastScan(context))
                             "read_incident_report" -> store.read(args.optString("report_id"),incidentPrincipal).let{
                                 incidentDelivery=it.delivery;it.body
                             }

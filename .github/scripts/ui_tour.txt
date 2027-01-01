@@ -11,6 +11,11 @@ shot 3-logs
 tap Settings
 expect About & updates
 shot 4-settings
+tap Local issues
+expect Incident overview
+expect No saved issues
+shot 4b-local-issues
+back
 tap About & updates
 wait 2
 shot 5-updates

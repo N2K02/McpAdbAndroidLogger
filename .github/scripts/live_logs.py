@@ -238,6 +238,19 @@ try:
     assert marked["delete_eligible_at_ms"]-marked["reviewed_at_ms"]==72*60*60*1000
     assert call("ack_incident_review",ackargs)["delete_eligible_at_ms"]==marked["delete_eligible_at_ms"]
     assert "evidence" in call("read_incident_report",args),"Reviewed report removed before grace"
+    assert marked.get("read_at_ms",0)>0,"AI delivery timestamp missing"
+    tap("Settings")
+    tap("Local issues")
+    until("issue archive overview is visible","Incident overview",15)
+    tap("Pending deletion")
+    for _ in range(5):
+        if ui.find("Marked for deletion") is not None: break
+        ui.scroll()
+    until("acknowledged incident is marked for deletion in the actual UI","Marked for deletion",15)
+    tap("App crash")
+    until("expanded local report shows review timeline","Review timeline",15)
+    assert "AI received:" in " | ".join(labels()),"AI delivery time not shown in incident detail"
+    ui.adb("shell","input","keyevent","KEYCODE_BACK")
     print("PASS: signed authenticated incident full-read receipt, idempotent review, 72h grace and retained evidence")
     # The triage endpoint deliberately reads the crash/history buffers, not
     # the manual Search fixture in main. Trigger a fresh disposable Settings
@@ -259,6 +272,9 @@ try:
         row["type"]=="java_crash" for row in triage["signatures"]
     ),"Signed crash triage did not classify the disposable crash"
     assert "Crash triage aggregation: Rust" in ui.adb("logcat","-d","-s","LoggerTriage:I","*:S"),"Signed triage did not execute Rust"
+    # The real disposable Settings crash may leave a system dialog in front of
+    # the next app. Return through Android Home, as crash_history() already does.
+    ui.adb("shell","input","keyevent","KEYCODE_HOME")
     ui.adb("shell","am","start","-W","-n",PKG+"/.MainActivity")
     print("PASS: signed authenticated crash triage via Rust aggregation")
 

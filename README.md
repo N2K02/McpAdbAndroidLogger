@@ -609,7 +609,13 @@ Build on Linux/macOS with Rust **1.101.0**, Android NDK **28.2.13676358**, and `
 
 ## Private incident reports (experimental)
 
-Enable **Logs → Storage → Save structured crash and health evidence** locally.
+Open **Settings → Local issues**, the Home issue card, or **Logs → Storage → Open Local issues**.
+The local-only page shows unread, AI-delivered/awaiting-review, and marked-for-deletion
+reports with expandable structured evidence, delivery/review timestamps, and the
+72-hour deletion eligibility countdown. Viewing a report in the UI does not issue
+an AI receipt, acknowledge a review, or delete it. Counts update on archive changes.
+Enable **Save private incident reports** and **Automatic local checks** locally,
+or use the existing controls under Logs → Storage.
 Existing manual/authenticated Logcat reads save only bounded structured crash/ANR
 markers, verified attribution where possible, allowed exception class and up to
 three app-frame method/line identifiers, never raw messages, traces, tokens or

@@ -3,6 +3,8 @@ package dev.n2k02.mcplogger.core
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal data class IncidentClock(val wall:Long,val elapsed:Long,val boot:Long)
 
@@ -31,6 +33,8 @@ internal class IncidentArchive(
                 else now.elapsed>=elapsed&&now.elapsed-elapsed>=GRACE
         }
     }
+    private val revision=MutableStateFlow(0L)
+    val updates=revision.asStateFlow()
     private data class Record(val report:JSONObject,var marked:IncidentClock?=null,
         var receiptHash:String?=null,var principalHash:String?=null,var deliveredAt:Long?=null)
     private data class State(val records:MutableList<Record> = mutableListOf(),
@@ -105,7 +109,7 @@ internal class IncidentArchive(
         else->value.toString()
     }
     private fun contentDigest(report:JSONObject)=IncidentEvidence.digest(canonical(report))
-    private fun persist(s:State){ val text=encoded(s);check(text.toByteArray().size<=MAX_BYTES);save(text) }
+    private fun persist(s:State){ val text=encoded(s);check(text.toByteArray().size<=MAX_BYTES);save(text);revision.value++ }
     private fun prune(s:State,now:IncidentClock):Boolean {
         val marked=s.records.filter{it.marked!=null}
         if(marked.isEmpty())return false
@@ -147,6 +151,7 @@ internal class IncidentArchive(
     }
     private fun metadata(r:Record)=JSONObject().apply{
         listOf("id","kind","event_at_ms","captured_at_ms","package_name","signature","source").forEach{k->put(k,r.report.opt(k)?:JSONObject.NULL)}
+        put("read_at_ms",r.deliveredAt?:JSONObject.NULL)
         put("reviewed_at_ms",r.marked?.wall?:JSONObject.NULL)
         put("delete_eligible_at_ms",r.marked?.wall?.let{if(it<=Long.MAX_VALUE-GRACE)it+GRACE else Long.MAX_VALUE}?:JSONObject.NULL)
         put("status",if(r.marked==null)"unreviewed" else "pending_deletion")
@@ -162,6 +167,23 @@ internal class IncidentArchive(
             .put("capacity",cap).put("capacity_drops",s.drops).put("next_cursor",
                 if(idx+page.size<sorted.size)page.last().report.getString("id") else JSONObject.NULL)
             .put("retention","Reviewed reports become deletion-eligible after 72 hours; unread reports are not evicted. Capacity drops new report attempts.")
+    }
+    /** Local UI only: one atomic read of the bounded archive, no paging race,
+     * receipt issuance, read acknowledgment, or additional diagnostic capture. */
+    @Synchronized fun localOverview():JSONObject {
+        val s=readState();if(prune(s,clock()))persist(s)
+        val sorted=s.records.sortedWith(compareByDescending<Record>{it.report.getLong("event_at_ms")}.thenBy{it.report.getString("id")})
+        return JSONObject().put("reports",JSONArray(sorted.map(::metadata)))
+            .put("count",s.records.size).put("capacity",cap).put("capacity_drops",s.drops)
+            .put("unread_count",s.records.count{it.marked==null&&it.deliveredAt==null})
+            .put("awaiting_review_count",s.records.count{it.marked==null&&it.deliveredAt!=null})
+            .put("pending_deletion_count",s.records.count{it.marked!=null})
+    }
+    @Synchronized fun localDetail(id:String):JSONObject? {
+        require(idPattern.matches(id))
+        val s=readState();if(prune(s,clock()))persist(s)
+        val r=s.records.firstOrNull{it.report.getString("id")==id}?:return null
+        return metadata(r).put("evidence",JSONObject(r.report.toString()))
     }
     @Synchronized fun read(id:String,principal:String):Read{
         require(idPattern.matches(id)&&idPattern.matches(principal))

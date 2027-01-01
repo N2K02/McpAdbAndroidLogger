@@ -33,6 +33,39 @@ class IncidentArchiveTest {
         assertFalse(text!!.contains(token)) // receipt secret never persisted in plaintext
     }
 
+    @Test fun localInspectionNeverIssuesReceiptAndTracksAiReadSeparatelyFromReview() {
+        val a=store();val r=report("local-view");val id=r.getString("id")
+        a.append(listOf(r));val before=a.updates.value
+        assertEquals(1,a.localOverview().getInt("unread_count"))
+        val detail=a.localDetail(id)!!
+        assertTrue(detail.isNull("read_at_ms"))
+        assertFalse(detail.has("review_receipt"))
+        assertEquals(r.getString("signature"),detail.getJSONObject("evidence").getString("signature"))
+        assertEquals(before,a.updates.value)
+        val read=a.read(id,principal)
+        assertEquals(1,a.localOverview().getInt("unread_count"))
+        a.delivered(read.delivery!!)
+        assertTrue(a.updates.value>before)
+        assertEquals(0,a.localOverview().getInt("unread_count"))
+        assertEquals(1,a.localOverview().getInt("awaiting_review_count"))
+        assertEquals(clock.wall,store().localDetail(id)!!.getLong("read_at_ms"))
+        val marked=a.acknowledge(id,read.body.getString("review_receipt"),principal)
+        assertEquals(1,a.localOverview().getInt("pending_deletion_count"))
+        assertEquals(0,a.localOverview().getInt("awaiting_review_count"))
+        assertEquals(72*60*60*1000L,marked.getLong("delete_eligible_at_ms")-marked.getLong("reviewed_at_ms"))
+        assertNotNull(a.localDetail(id))
+    }
+
+    @Test fun localOverviewIncludesAllReportsNewestFirst() {
+        val a=store()
+        val rs=(1..40).map{report("row-$it",clock.wall-it)}
+        assertEquals(40,a.append(rs))
+        val rows=a.localOverview().getJSONArray("reports")
+        assertEquals(40,rows.length())
+        assertEquals(rs.first().getString("id"),rows.getJSONObject(0).getString("id"))
+        assertEquals(rs.last().getString("id"),rows.getJSONObject(39).getString("id"))
+    }
+
     @Test fun graceExactIdempotentRestartAndNoResurrection() {
         val a=store();val r=report("a");val id=r.getString("id")
         a.append(listOf(r));val read=a.read(id,principal);a.delivered(read.delivery!!)

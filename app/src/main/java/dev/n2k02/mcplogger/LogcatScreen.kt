@@ -134,7 +134,7 @@ private fun AppPickerDialog(apps: List<InstalledApp>, selected: String,
 
 /** Android Logcat snapshot viewer; no automatic collection while idle. */
 @Composable
-internal fun LogcatScreen(modifier: Modifier = Modifier) {
+internal fun LogcatScreen(modifier: Modifier = Modifier, onIssues: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val logs by MonitorState.logs.collectAsState()
@@ -621,7 +621,7 @@ internal fun LogcatScreen(modifier: Modifier = Modifier) {
             LogcatTab.STORAGE -> {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     .padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    IncidentArchiveCard(context)
+                    IncidentArchiveCard(context, onIssues)
                     Text("Today’s private Logcat cache", style = MaterialTheme.typography.titleMedium)
                     ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(16.dp),
@@ -797,7 +797,7 @@ private fun LogcatEntryCard(event: LogEvent, onCopy: () -> Unit) {
 
 /** Local opt-in only. No remote tool can enable retention or background checks. */
 @Composable
-private fun IncidentArchiveCard(context: android.content.Context) {
+private fun IncidentArchiveCard(context: android.content.Context, onIssues: () -> Unit) {
     val app=context.applicationContext
     val scope=rememberCoroutineScope()
     var enabled by remember { mutableStateOf(dev.n2k02.mcplogger.core.IncidentArchiveDevice.enabled(app)) }
@@ -835,18 +835,10 @@ private fun IncidentArchiveCard(context: android.content.Context) {
             status?.optLong("last_successful_local_scan_ms",0)?.takeIf{it>0}?.let{
                 Text("Last successful crash check: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)),style=MaterialTheme.typography.bodySmall)
             }
-            val rows=status?.optJSONArray("reports")
-            if(rows!=null&&rows.length()>0) {
-                Text("Saved report preview",style=MaterialTheme.typography.labelLarge)
-                for(i in 0 until rows.length().coerceAtMost(5)){
-                    val row=rows.optJSONObject(i)?:continue
-                    Text(row.optString("kind").replace('_',' ')+" · "+row.optString("signature"),
-                        style=MaterialTheme.typography.bodyMedium)
-                    Text(if(row.isNull("package_name"))"App attribution unavailable" else row.optString("package_name"),style=MaterialTheme.typography.bodySmall)
-                    row.optLong("delete_eligible_at_ms",0).takeIf{it>0}?.let{
-                        Text("Pending deletion after "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)),style=MaterialTheme.typography.bodySmall)
-                    }
-                }
+            OutlinedButton(onClick=onIssues,modifier=Modifier.fillMaxWidth()){
+                Icon(Icons.Rounded.ReportProblem,null,modifier=Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Open Local issues")
             }
             Text("Stored only on this phone, not raw logs. Automatic checks run locally even without internet while Logger is running: bounded crash/ANR checks at most every 15 minutes with a verified idle shell, plus Android severe thermal events. No wake lock or new connection. Sleep, stopped service or unavailable shell can leave gaps. New saved issues can show a private notification.",style=MaterialTheme.typography.bodySmall)
             Text("Authorized AI can read a whole report and acknowledge its review. The report stays available for 72 hours, then is eligible for cleanup on the next read or maintenance. Unread reports are retained; new reports are not saved when full.",style=MaterialTheme.typography.bodySmall)
