@@ -86,6 +86,8 @@ internal fun DeploymentSettingsPage(modifier: Modifier = Modifier) {
                         Text(when(t.channel) {
                             ReleaseChannel.EXPERIMENTAL -> "Verified experimental releases"
                             ReleaseChannel.STABLE -> "Verified stable releases; no downgrade"
+                            ReleaseChannel.BETA -> "Verified beta releases"
+                            ReleaseChannel.ALPHA -> "Verified alpha releases"
                             ReleaseChannel.DISABLED -> "Manual installation only"
                         },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }

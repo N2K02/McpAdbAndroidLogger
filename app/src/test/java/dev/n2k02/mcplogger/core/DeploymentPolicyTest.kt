@@ -24,7 +24,7 @@ class DeploymentPolicyTest {
         for(pkg in listOf("dev.n2k02.mcplogger","dev.n2k02.localadb","dev.n2k02.nshield","moe.shizuku.privileged.api","com.aidx.app;id")) {
             assertFalse(DeploymentPolicy.allowedPackage(pkg))
         }
-        for(text in listOf("other/AIDX=com.aidx.app","../AIDX=com.aidx.app","AIDX=com.aidx.app\nB=com.aidx.app")) {
+        for(text in listOf("https://evil.example/AIDX=com.aidx.app","../AIDX=com.aidx.app","AIDX=com.aidx.app\nB=com.aidx.app")) {
             assertTrue(runCatching{DeploymentPolicy.targets(text)}.isFailure)
         }
     }
@@ -58,7 +58,20 @@ class DeploymentPolicyTest {
         assertFalse(DeploymentPolicy.green(valid,job.put("head_branch","experimental"),built,commit()))
         assertFalse(DeploymentPolicy.green(valid,job.put("head_branch","main").put("conclusion","failure"),built,commit()))
     }
-    @Test fun remoteQueueCannotSupplyUrlOrSelectAnotherDevice() {
+    @Test fun approvedRepositoryAndChannel() {
+        val t = DeploymentTarget("owner/project","com.example.app",ReleaseChannel.BETA)
+        val url = "https://github.com/owner/project/releases/download/v1.2-beta.1/app.apk"
+        assertEquals("owner/project",DeploymentPolicy.repository("https://github.com/owner/project"))
+        assertEquals("v1.2-beta.1",DeploymentPolicy.urlTag(t,url))
+        assertNull(DeploymentPolicy.urlTag(t,url.replace("owner/project","other/project")))
+        assertNull(DeploymentPolicy.urlTag(t,url.replace("beta","alpha")))
+        assertNull(DeploymentPolicy.urlTag(t,url+"?x=1"))
+        assertEquals(ReleaseChannel.ALPHA,DeploymentPolicy.channelOf("v1.2-alpha1",true))
+        assertNull(DeploymentPolicy.channelOf("v1.2-beta1",false))
+        assertEquals(listOf(t),DeploymentPolicy.approvedTargets(emptyList(),t,true))
+        assertTrue(DeploymentPolicy.approvedTargets(listOf(t),t,false).isEmpty())
+    }
+    @Test fun remoteQueueCannotSupplyArbitraryArgumentsOrSelectAnotherDevice() {
         var calls=0
         fun call(args:JSONObject):JSONObject=LocalMcpProtocol.execute(JSONObject().put("jsonrpc","2.0").put("id",1)
             .put("method","tools/call").put("params",JSONObject().put("name","queue_experimental_update").put("arguments",args)),

@@ -2,7 +2,7 @@ package dev.n2k02.mcplogger.core
 
 import org.json.JSONObject
 
-internal enum class ReleaseChannel(val label: String) { EXPERIMENTAL("Experimental"), STABLE("Stable"), DISABLED("Disabled") }
+internal enum class ReleaseChannel(val label: String) { EXPERIMENTAL("Experimental"), STABLE("Stable"), BETA("Beta"), ALPHA("Alpha"), DISABLED("Disabled") }
 internal data class DeploymentTarget(val repository: String, val packageName: String, val channel: ReleaseChannel = ReleaseChannel.EXPERIMENTAL)
 internal data class DeploymentRelease(val tag: String, val version: Long, val url: String, val size: Long, val sha: String, val run: Long, val commit: String, val notes: String, val name: String, val channel: ReleaseChannel = ReleaseChannel.EXPERIMENTAL)
 
@@ -13,15 +13,48 @@ internal object DeploymentPolicy {
     private val blocked = setOf("dev.n2k02.mcplogger","dev.n2k02.localadb","dev.n2k02.nshield","moe.shizuku.privileged.api")
     fun validPackage(value: String) = value.length in 3..180 && packagePattern.matches(value)
     fun allowedPackage(value: String) = validPackage(value) && value.lowercase() !in blocked
+    const val MAX_APPROVED = 100
+    fun repository(value: String): String? {
+        val raw = value.trim().removePrefix("https://github.com/").trimEnd('/')
+        val parts = if ('/' in raw) raw.split('/') else listOf("N2K02", raw)
+        if (parts.size != 2 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}")) ||
+            !parts[1].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")) || parts[1].endsWith(".git",true)) return null
+        return if (parts[0].equals("N2K02",true)) parts[1] else parts.joinToString("/")
+    }
+    fun fullRepository(value: String) = if ('/' in value) value else "N2K02/$value"
+    fun approvedTargets(old: List<DeploymentTarget>, target: DeploymentTarget, approved: Boolean): List<DeploymentTarget> {
+        require(allowedPackage(target.packageName) && repository(target.repository) == target.repository)
+        val remaining = old.filterNot { it.packageName == target.packageName }
+        return (if (approved) remaining + target else remaining).also { require(it.size <= MAX_APPROVED) }
+    }
+    fun channelOf(tag: String, prerelease: Boolean): ReleaseChannel? {
+        if (!tag.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
+        val kind = when {
+            Regex("experimental-pr-[1-9][0-9]*-run-[1-9][0-9]*").matches(tag) -> ReleaseChannel.EXPERIMENTAL
+            Regex("(?i)(?:^|[._-])alpha(?:[0-9._-]|$)").containsMatchIn(tag) -> ReleaseChannel.ALPHA
+            Regex("(?i)(?:^|[._-])beta(?:[0-9._-]|$)").containsMatchIn(tag) -> ReleaseChannel.BETA
+            Regex("(?i)(?:^|[._-])experimental(?:[0-9._-]|$)").containsMatchIn(tag) -> ReleaseChannel.EXPERIMENTAL
+            Regex("v?[0-9]+(?:\\.[0-9]+){1,3}").matches(tag) -> ReleaseChannel.STABLE
+            else -> return null
+        }
+        return kind.takeIf { prerelease == (it != ReleaseChannel.STABLE) }
+    }
+    fun urlTag(target: DeploymentTarget, url: String): String? {
+        val prefix = "https://github.com/" + fullRepository(target.repository) + "/releases/download/"
+        if (!url.startsWith(prefix) || url.length > 1000) return null
+        val parts = url.removePrefix(prefix).split('/')
+        if (parts.size != 2 || !parts[1].matches(Regex("[A-Za-z0-9_.-]+\\.apk"))) return null
+        return parts[0].takeIf { channelOf(it, target.channel != ReleaseChannel.STABLE) == target.channel }
+    }
     fun targets(text: String): List<DeploymentTarget> {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        require(lines.size <= 20)
+        require(lines.size <= MAX_APPROVED)
         val result = lines.map { line ->
             val fields = line.split("=")
             require(fields.size == 2)
-            val repo = fields[0].trim().removePrefix("N2K02/")
+            val repo = requireNotNull(repository(fields[0]))
             val pkg = fields[1].trim()
-            require(repo.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")) && allowedPackage(pkg))
+            require(allowedPackage(pkg))
             DeploymentTarget(repo,pkg)
         }
         require(result.map { it.packageName }.distinct().size == result.size)
@@ -29,16 +62,10 @@ internal object DeploymentPolicy {
     }
 
     fun release(target: DeploymentTarget, release: JSONObject, installed: Long): DeploymentRelease? {
-        if (release.optBoolean("draft") || target.channel == ReleaseChannel.DISABLED ||
-            !release.has("prerelease") || release.optBoolean("prerelease") != (target.channel == ReleaseChannel.EXPERIMENTAL)) return null
+        if (release.optBoolean("draft") || !release.has("prerelease") || target.channel == ReleaseChannel.DISABLED) return null
         val tag = release.optString("tag_name")
-        val run = if (target.channel == ReleaseChannel.EXPERIMENTAL) {
-            val match = Regex("experimental-pr-[1-9][0-9]*-run-([1-9][0-9]*)").matchEntire(tag) ?: return null
-            match.groupValues[1].toLongOrNull() ?: return null
-        } else {
-            if (!Regex("v[0-9]+(?:\\.[0-9]+){1,3}").matches(tag)) return null
-            0L // Stable tags identify commits, not CI run numbers.
-        }
+        if (channelOf(tag, release.optBoolean("prerelease")) != target.channel) return null
+        val run = Regex("experimental-pr-[1-9][0-9]*-run-([1-9][0-9]*)").matchEntire(tag)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val body = release.optString("body")
         val version = Regex("(?m)^Version code: ([0-9]+)\\s*$").find(body)?.groupValues?.get(1)?.toLongOrNull() ?: return null
         if (version <= installed) return null
@@ -50,7 +77,7 @@ internal object DeploymentPolicy {
         if (!name.matches(Regex("[A-Za-z0-9_.-]+\\.apk")) || asset.optString("state") != "uploaded") return null
         val size = asset.optLong("size")
         val sha = asset.optString("digest").removePrefix("sha256:")
-        val url = "https://github.com/N2K02/${target.repository}/releases/download/$tag/$name"
+        val url = "https://github.com/${fullRepository(target.repository)}/releases/download/$tag/$name"
         if (size !in 1..MAX_BYTES || !sha.matches(Regex("[a-f0-9]{64}")) ||
             asset.optString("digest") != "sha256:$sha" || asset.optString("browser_download_url") != url) return null
         return DeploymentRelease(tag,version,url,size,sha,run,commit,body.take(8000),name,target.channel)
@@ -63,12 +90,14 @@ internal object DeploymentPolicy {
             tagCommit.matches(Regex("[a-f0-9]{40}")) && run.optString("head_sha") == tagCommit &&
             actual.matches(Regex("[a-f0-9]{40}")) && actual.startsWith(release.commit)
         if (!common) return false
-        return when (release.channel) {
-            ReleaseChannel.EXPERIMENTAL -> run.optString("event") == "pull_request" && run.optLong("run_number") == release.run &&
-                run.optString("name") in setOf("Build APK","MCP experimental APK verification") && linked
-            ReleaseChannel.STABLE -> actual == tagCommit && run.optString("name") == "Build APK" &&
-                run.optString("head_branch") == "main" && run.optString("event") == "push" && run.optLong("run_number") > 0
-            ReleaseChannel.DISABLED -> false
-        }
+        if (run.optString("name") !in setOf("Build APK","MCP experimental APK verification") || run.optLong("run_number") <= 0 || release.channel == ReleaseChannel.DISABLED) return false
+        if (release.channel == ReleaseChannel.EXPERIMENTAL && release.run > 0)
+            return run.optString("event") == "pull_request" && run.optLong("run_number") == release.run && linked
+        if (actual != tagCommit || run.optString("name") != "Build APK") return false
+        val event = run.optString("event")
+        val branch = run.optString("head_branch")
+        return if (release.channel == ReleaseChannel.STABLE)
+            event == "push" && branch in setOf("main", "master", release.tag)
+        else (event == "push" && branch in setOf("main", "master", release.tag)) || (event == "release" && branch == release.tag)
     }
 }

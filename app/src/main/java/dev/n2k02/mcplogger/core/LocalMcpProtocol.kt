@@ -81,8 +81,9 @@ internal object LocalMcpProtocol {
                         if (name in deploymentTools) {
                             require(deviceIdentity != null && args.opt("device_id") is String &&
                                 args.optString("device_id") == deviceIdentity.optString("device_id"))
-                            val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name") else setOf("device_id")
-                            require(args.keys().asSequence().toSet() == allowed)
+                            val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name", "apk_url") else setOf("device_id")
+                            require(args.keys().asSequence().toSet().let { keys -> keys.all { it in allowed } && keys.contains("device_id") && (name != "queue_experimental_update" || keys.contains("package_name")) })
+                            if (args.has("apk_url")) require(args.opt("apk_url") is String && args.optString("apk_url").startsWith("https://github.com/") && args.optString("apk_url").length <= 1000)
                             if (name == "queue_experimental_update") require(args.opt("package_name") is String && DeploymentPolicy.allowedPackage(args.optString("package_name")))
                         }
                         val output = if (name in deploymentTools) {
@@ -176,7 +177,7 @@ internal object LocalMcpProtocol {
             "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
             "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
             "Read local experimental deployment status and explicitly approved target packages",
-            "Queue a verified APK update using the locally selected stable or experimental channel for an approved package; requires separate local deployment consent"
+            "Queue an unattended verified APK update for a locally approved package and its selected stable, experimental, beta or alpha channel. Optionally supply its exact GitHub release APK URL; device verifies source, successful CI, digest and signer."
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->
@@ -260,7 +261,10 @@ internal object LocalMcpProtocol {
                 }
                 if (name in deploymentTools) {
                     fields.put("device_id", JSONObject().put("type", "string").put("description", "Exact selected device_id from device status"))
-                    if (name == "queue_experimental_update") fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact locally approved installed app package"))
+                    if (name == "queue_experimental_update") {
+                        fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact locally approved installed app package"))
+                        fields.put("apk_url", JSONObject().put("type","string").put("description","Optional exact GitHub release APK URL from the approved repository and channel"))
+                    }
                 }
                 val schema = JSONObject().put("type", "object").put("properties", fields)
                     .put("additionalProperties", false)

@@ -312,7 +312,7 @@ object LocalMcpServer {
                 val result = LocalMcpProtocol.execute(request,
                     deploymentReader = { name, args ->
                         if (name == "get_deployment_status") ExperimentalDeployments.status(context)
-                        else ExperimentalDeployments.queue(context, args.optString("package_name"), remoteRequest = true)
+                        else ExperimentalDeployments.queue(context, args.optString("package_name"), remoteRequest = true, apkUrl = args.optString("apk_url").takeIf { args.has("apk_url") })
                     },
                     incidentReader={name,args->
                         val store=IncidentArchiveDevice.store(context)

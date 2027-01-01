@@ -956,7 +956,7 @@
     ]
   },
   {
-    "description": "Queue a verified APK update using the locally selected stable or experimental channel for an approved package; requires separate local deployment consent",
+    "description": "Queue an unattended verified APK update for a locally approved package and its selected stable, experimental, beta or alpha channel. Optionally supply its exact GitHub release APK URL; device verifies source, successful CI, digest and signer.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -967,6 +967,10 @@
         "package_name": {
           "type": "string",
           "description": "Exact locally approved installed app package"
+        },
+        "apk_url": {
+          "type": "string",
+          "description": "Optional exact GitHub release APK URL from the approved repository and channel"
         }
       },
       "type": "object",
