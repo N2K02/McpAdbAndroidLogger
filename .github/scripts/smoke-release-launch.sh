@@ -81,4 +81,5 @@ echo 'Signed minified APK: 3 successful cold launches plus background foreground
 python3 .github/scripts/ui_tour.py "$PACKAGE" .github/scripts/ui_tour.txt
 PYTHONPATH=.github/scripts python3 .github/scripts/live_logs.py
 PYTHONPATH=.github/scripts python3 -m unittest discover -s .github/scripts -p test_reliability_smoke.py
+python3 .github/scripts/test_system_palette.py
 python3 .github/scripts/reliability_smoke.py "$PACKAGE"

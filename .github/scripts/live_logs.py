@@ -132,6 +132,7 @@ def one_app():
 
 crash_history()
 one_app()
+ui.preserve_updater_evidence(PKG)
 ui.adb("logcat", "-c", check=False)
 ui.adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
 tap("Settings")
@@ -234,6 +235,12 @@ try:
     assert "on_battery_ms_since_charge" in battery,"Missing signed battery diagnostic result"
     assert "Native battery aggregate parser active" in ui.adb("logcat","-d","-s","LoggerRust:I","*:S"),"Signed battery diagnostic did not run native aggregation"
     print("PASS: signed native incident context and battery aggregation, preserving diagnostic schema")
+    thermal=call("get_thermal_state",{"device_id":device})
+    assert "snapshot_max_c" in thermal and "thermal_status_code" in thermal, "Signed thermal diagnostic schema missing"
+    assert isinstance(thermal["snapshot_max_c"],dict)
+    assert thermal["status"] in ("ok","unavailable")
+    print("PASS: signed thermal diagnostics schema; missing emulator sensors remain unknown")
+
     args={"device_id":device,"report_id":item["id"]}
     read=call("read_incident_report",args)
     assert read["evidence"]["signature"]=="java.lang.IllegalStateException"

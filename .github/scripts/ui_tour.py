@@ -20,6 +20,24 @@ def adb(*args, check=True, binary=False):
     return done.stdout if binary else done.stdout.decode(errors="replace")
 
 
+def preserve_updater_evidence(package):
+    """Retain a real signed installed-app marker before a test Logcat clear.
+    The smoke launcher clears this artifact at the beginning of each APK
+    run; no mocked/old-release marker is accepted, and no response is saved.
+    """
+    pid = adb("shell","pidof",package,check=False).strip().split()
+    if not pid or not all(p.isdigit() for p in pid):
+        return False
+    for p in pid:
+        current = adb("logcat","-d","--pid="+p,"-s","N2K02Updater",check=False)
+        if re.search(r"Rust metadata (?:array|object) scan active",current):
+            out=pathlib.Path("ui-tour")
+            out.mkdir(exist_ok=True)
+            (out/"updater-native-active.txt").write_text("Signed updater metadata scanner active\n")
+            return True
+    return False
+
+
 def nodes():
     for _ in range(4):
         adb("shell", "rm", "-f", "/sdcard/tour.xml", check=False)
@@ -90,6 +108,7 @@ def main():
     package, steps = sys.argv[1], pathlib.Path(sys.argv[2]).read_text().splitlines()
     out = pathlib.Path("ui-tour")
     out.mkdir(exist_ok=True)
+    preserve_updater_evidence(package)
     adb("logcat", "-c", check=False)
 
     def shot(name):
@@ -148,6 +167,7 @@ def main():
     crashes = adb("logcat", "-d", "-b", "crash", check=False)
     if f"Process: {package}" in crashes:
         fail("the app crashed")
+    preserve_updater_evidence(package)
     print(f"PASS: {package} UI tour")
 
 

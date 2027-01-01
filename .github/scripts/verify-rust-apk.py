@@ -9,15 +9,16 @@ import zipfile
 
 ABIS = {"arm64-v8a": (183, 2), "x86_64": (62, 2), "armeabi-v7a": (40, 1), "x86": (3, 1)}
 
-# Exact post-packaged AAR 80a6fbed752f (verified artifact 18394537546).
+# Exact post-packaged AAR f5b2db900457 (verified artifact 18409442562).
 UPDATER_DIGESTS = {
-    "arm64-v8a": "f4ea522cc30c3f0ea7b02f937baacb98defc62678fef0fb8066ac4fbd315d70f",
-    "armeabi-v7a": "5d44945b21ceeae546846829d7c7043f41fd305ae3b2de81f60ad2ce526ad17a",
-    "x86": "73b02df7bd38bba3ec66773dfe1bf019cfdd9d5002276060df4fabb7dce6f00a",
-    "x86_64": "ace52fbd385332fba2ad0014321e02635ac820d97ac846a5151f3c69e1c82ce4",
+    "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
+    "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",
+    "x86": "46b53aeadc29e519a34fea9666380f80de8f61c376b1ef94f486fa66e057b554",
+    "x86_64": "10cdb3996e607055c446813022ac005771dfc52da4fa0f96d7038fc9de67e851",
 }
 PARSER_EXPORTS = tuple(b"Java_dev_n2k02_mcplogger_core_NativeLogRows_" + name for name in (
-    b"incidentContextNative", b"batteryAggregateNative", b"pressureReduceNative"))
+    b"incidentContextNative", b"batteryAggregateNative", b"pressureReduceNative",
+    b"thermalPeaksNative", b"frameTrendNative"))
 
 UPDATER_SYMBOL = b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan"
 
