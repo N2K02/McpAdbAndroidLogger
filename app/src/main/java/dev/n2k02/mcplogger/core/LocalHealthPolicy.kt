@@ -13,6 +13,9 @@ internal object LocalHealthPolicy {
     const val MAX_WINDOW=45*60_000L
     private const val COOLDOWN=6*60*60_000L
 
+    fun continuousIdle(startIdle:Boolean,endIdle:Boolean,startGeneration:Long,endGeneration:Long,currentGeneration:Long)=
+        startIdle&&endIdle&&startGeneration==endGeneration&&endGeneration==currentGeneration
+
     fun cooldownAllowed(previous:Long,now:Long)=now>0&&previous>=0&&
         (previous==0L||now>=previous&&now-previous>=COOLDOWN)
 
@@ -57,13 +60,31 @@ internal object LocalHealthPolicy {
     fun parseWake(raw:String):Wake? {
         // Only aggregate awl and bt records; never retain per-tag or package data.
         if(raw.isBlank()||raw.length>=65_537||!raw.endsWith("\n"))return null
-        val stats=DeviceDiagnostics.parseCheckin(raw)
-        val off=stats.screenOffRealtimeMs?:return null
-        val battery=stats.batteryRealtimeMs?:return null
-        val epoch=stats.startClockMs?:return null
-        if(off>battery||stats.partialWakelockMs.size>512||
-            stats.partialWakelockMs.isEmpty())return null
-        return Wake(stats.partialWakelockMs,off,battery,epoch)
+        val partial=mutableMapOf<Int,Long>()
+        var off:Long?=null;var battery:Long?=null;var epoch:Long?=null
+        for(line in raw.lineSequence().filter{it.isNotBlank()}){
+            val p=line.trim().split(',',limit=32)
+            if(p.size<5||p[0].toIntOrNull()==null||p[3] !in setOf("awl","bt"))return null
+            if(p[2]!="l")continue
+            val uid=p[1].toIntOrNull()?:return null
+            when(p[3]){
+                "awl"->{
+                    if(uid<=0||p.size<6||partial.size>=512||uid in partial)return null
+                    val ms=p[4].toLongOrNull()?.takeIf{it in 0..1_000_000_000_000L}?:return null
+                    partial[uid]=ms
+                }
+                "bt"->{
+                    if(uid!=0||p.size<12||epoch!=null)return null
+                    val batteryLimit=p[5].toLongOrNull()?.takeIf{it in 0..1_000_000_000_000L}?:return null
+                    battery=batteryLimit
+                    epoch=p[9].toLongOrNull()?.takeIf{it>0}?:return null
+                    off=p[10].toLongOrNull()?.takeIf{it in 0..batteryLimit}?:return null
+                }
+                else->return null
+            }
+        }
+        return Wake(partial.takeIf{it.isNotEmpty()}?:return null,off?:return null,
+            battery?:return null,epoch?:return null)
     }
     fun wakeDelta(a:Wake?,b:Wake?,elapsed:Long):LongArray? {
         if(a==null||b==null||elapsed !in INTERVAL..MAX_WINDOW||a.epoch!=b.epoch||

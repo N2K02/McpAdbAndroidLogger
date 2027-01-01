@@ -95,7 +95,7 @@ internal class LocalHealthMonitor(
             gen,idleConfirmed,if(idleConfirmed)level else null,memory,if(idleConfirmed)cpu else null)
     }
 
-    private fun idleWindow(a:Sample,b:Sample)=a.idle&&b.idle&&a.gen==b.gen&&b.gen==generation.get()
+    private fun idleWindow(a:Sample,b:Sample)=LocalHealthPolicy.continuousIdle(a.idle,b.idle,a.gen,b.gen,generation.get())
 
     private suspend fun readWake(s:Sample):WakeSample?{
         if(!enabled()||!s.idle||s.gen!=generation.get())return null

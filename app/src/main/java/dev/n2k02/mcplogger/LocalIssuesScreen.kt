@@ -1,5 +1,9 @@
 package dev.n2k02.mcplogger
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -235,6 +239,7 @@ private fun IssueMetric(label:String,value:Int?,modifier:Modifier) {
 
 @Composable
 private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expanded:Boolean,now:Long,onToggle:()->Unit){
+    val context=LocalContext.current
     val status=row.issueFilter()
     val colors=MaterialTheme.colorScheme
     val container=when(status){
@@ -306,6 +311,29 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
                         }
                         evidence.optString("coverage").takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)}
                     }else Text("Evidence loading or no longer available",style=MaterialTheme.typography.bodySmall)
+                    if(evidence!=null&&status!=IssueFilter.PENDING){
+                        TextButton(onClick={
+                            val manager=context.getSystemService(ClipboardManager::class.java)
+                            if(manager!=null){
+                                val request="Investigate my saved McpAdbAndroidLogger incident "+row.getString("id")+
+                                    ". Select the correct online phone, read the complete authenticated incident report, "+
+                                    "identify the likely cause and recommend or implement the fix. Acknowledge only after successful review. "+
+                                    "Do not continuously poll the device."
+                                val clip=ClipData.newPlainText("AI investigation request",request)
+                                clip.description.extras=PersistableBundle().apply{
+                                    putBoolean("android.content.extra.IS_SENSITIVE",true)
+                                }
+                                manager.setPrimaryClip(clip)
+                                Toast.makeText(context,"Investigation request copied",Toast.LENGTH_SHORT).show()
+                            }
+                        }){
+                            Icon(Icons.Rounded.ContentCopy,null,Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy AI request")
+                        }
+                        Text("Paste into ChatGPT to request investigation. No evidence is uploaded by this button.",
+                            style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    }
                 }
             }
         }

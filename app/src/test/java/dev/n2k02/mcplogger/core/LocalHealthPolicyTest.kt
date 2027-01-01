@@ -33,6 +33,20 @@ class LocalHealthPolicyTest {
         assertNull(LocalHealthPolicy.parseWake("truncated"))
         assertNull(LocalHealthPolicy.parseWake("x".repeat(65537)))
     }
+    @Test fun onlyContinuousIdleWindowsAndStrictAggregateCounters(){
+        assertTrue(LocalHealthPolicy.continuousIdle(true,true,4,4,4))
+        assertFalse(LocalHealthPolicy.continuousIdle(true,true,4,5,5))
+        assertFalse(LocalHealthPolicy.continuousIdle(true,true,4,4,5))
+        assertFalse(LocalHealthPolicy.continuousIdle(true,false,4,4,4))
+        val bt="9,0,l,bt,1,900000,500000,900000,500000,1800000000000,900000,500000\n"
+        val awl="9,10100,l,awl,450000,200000\n"
+        val w=LocalHealthPolicy.parseWake(bt+awl)!!
+        assertEquals(450000L,w.partial[10100])
+        assertEquals(900000L,w.off)
+        assertNull(LocalHealthPolicy.parseWake(bt+awl+awl))
+        assertNull(LocalHealthPolicy.parseWake(bt+awl+"9,10100,l,wl,private,0,0,0,0,0,0\n"))
+        assertNull(LocalHealthPolicy.parseWake(awl))
+    }
     @Test fun cooldownAndRandomizedNativeParity(){
         assertFalse(LocalHealthPolicy.cooldownAllowed(1000,999))
         assertFalse(LocalHealthPolicy.cooldownAllowed(1000,1001))

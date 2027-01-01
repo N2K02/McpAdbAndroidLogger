@@ -141,6 +141,24 @@ class IncidentArchiveTest {
         }
     }
 
+    @Test fun deviceHealthEvidenceIsStoredWithoutAppAttributionOrRawCounters(){
+        val a=store()
+        val r=report("local-health").put("kind","health").put("source","opt_in_local_health")
+            .put("signature","device_partial_wakelock").put("package_name",JSONObject.NULL)
+            .put("health",JSONObject().put("observation_ms",900000)
+                .put("max_uid_partial_wakelock_ms",450000).put("screen_off_observed_ms",900000)
+                .put("on_battery_observed_ms",900000))
+            .put("coverage","Bounded local observation window; missing signals are unavailable.")
+            .put("cause_note","Device-level anomaly indicator, not a proven app or root cause.")
+        assertEquals(1,a.append(listOf(r)))
+        val detail=store().localDetail(r.getString("id"))!!.getJSONObject("evidence")
+        assertTrue(detail.isNull("package_name"))
+        assertEquals(450000,detail.getJSONObject("health").getInt("max_uid_partial_wakelock_ms"))
+        val invalid=JSONObject(r.toString()).put("id",IncidentEvidence.digest("invalid-health"))
+        invalid.getJSONObject("health").put("raw_wakelock_tag","private")
+        assertEquals(0,a.append(listOf(invalid)))
+    }
+
     @Test fun localCaptureSourcesAndUnreadCountSurviveReload() {
         val a=store()
         val crash=report("local-crash").put("source","opt_in_local_crash_scan")
