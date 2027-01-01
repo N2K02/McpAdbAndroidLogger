@@ -257,48 +257,6 @@ try:
     until("expanded local report shows AI delivery time","AI received:",15)
     ui.adb("shell","input","keyevent","KEYCODE_BACK")
     print("PASS: signed authenticated incident full-read receipt, idempotent review, 72h grace and retained evidence")
-    # Owner-only local individual deletion on the same disposable synthetic
-    # report. Use the pending filter (one reviewed fixture); first Cancel,
-    # prove the report and unchanged eligibility remain, then Delete.
-    before_delete=call("list_incident_reports",{"device_id":device,"limit":25})
-    previous={r["id"]:r for r in before_delete["reports"]}
-    assert item["id"] in previous
-    assert sum(r["status"]=="pending_deletion" for r in previous.values())==1, "Ambiguous synthetic deletion target"
-    tap("Settings")
-    tap("Local issues")
-    until("local archive restored","Incident overview",15)
-    for _ in range(5):
-        if ui.find("Pending deletion") is not None: break
-        ui.scroll()
-    tap("Pending deletion")
-    for _ in range(5):
-        if ui.find("Delete report") is not None: break
-        ui.scroll()
-    tap("Delete report")
-    until("explicit single-report deletion confirmation","Delete saved report?",10)
-    Path("ui-tour/manual-delete-confirmation.png").write_bytes(ui.adb("exec-out","screencap","-p",binary=True))
-    tap("Cancel")
-    assert call("ack_incident_review",ackargs)["delete_eligible_at_ms"]==marked["delete_eligible_at_ms"]
-    assert "evidence" in call("read_incident_report",args),"Cancel accidentally removed the retained report"
-    tap("Delete report")
-    until("manual deletion confirmation reopened","Delete saved report?",10)
-    tap("Delete permanently")
-    for _ in range(15):
-        after_delete=call("list_incident_reports",{"device_id":device,"limit":25})
-        remaining={r["id"]:r for r in after_delete["reports"]}
-        if item["id"] not in remaining:break
-        time.sleep(0.5)
-    else:
-        raise AssertionError("Confirmed local deletion did not remove selected synthetic report")
-    for rid, prior in previous.items():
-        if rid!=item["id"]:
-            assert rid in remaining,"Confirmed single deletion removed an unrelated report"
-            assert remaining[rid]["reviewed_at_ms"]==prior["reviewed_at_ms"]
-            assert remaining[rid]["delete_eligible_at_ms"]==prior["delete_eligible_at_ms"]
-    until("filtered local list refreshes to empty","No matching issues",15)
-    Path("ui-tour/manual-delete-done.png").write_bytes(ui.adb("exec-out","screencap","-p",binary=True))
-    ui.adb("shell","input","keyevent","KEYCODE_BACK")
-    print("PASS: signed local report deletion Cancel preserved receipt/grace; confirmation removed only selected report and refreshed UI")
     # The triage endpoint deliberately reads the crash/history buffers, not
     # the manual Search fixture in main. Trigger a fresh disposable Settings
     # process crash and wait for the matching PID in Android's crash buffer.
@@ -324,6 +282,59 @@ try:
     ui.adb("shell","input","keyevent","KEYCODE_HOME")
     ui.adb("shell","am","start","-W","-n",PKG+"/.MainActivity")
     print("PASS: signed authenticated crash triage via Rust aggregation")
+
+    prior_night=re.search(r"Night mode:\s*(auto|yes|no)",ui.adb("shell","cmd","uimode","night"))
+    assert prior_night,"Unrecognized disposable emulator night setting"
+    try:
+        ui.adb("shell","cmd","uimode","night","yes")
+        time.sleep(3)
+        # Owner-only local individual deletion on the same disposable synthetic
+        # report. Use the pending filter (one reviewed fixture); first Cancel,
+        # prove the report and unchanged eligibility remain, then Delete. The
+        # real crash-triage fixture above must supply another actual saved report.
+        before_delete=call("list_incident_reports",{"device_id":device,"limit":25})
+        previous={r["id"]:r for r in before_delete["reports"]}
+        assert item["id"] in previous
+        assert len(previous)>=2 and before_delete["count"]==len(previous), "Must prove preservation of at least one real unrelated synthetic saved report"
+        assert sum(r["status"]=="pending_deletion" for r in previous.values())==1, "Ambiguous synthetic deletion target"
+        tap("Settings")
+        tap("Local issues")
+        until("local archive restored","Incident overview",15)
+        for _ in range(5):
+            if ui.find("Pending deletion") is not None: break
+            ui.scroll()
+        tap("Pending deletion")
+        for _ in range(5):
+            if ui.find("Delete report") is not None: break
+            ui.scroll()
+        tap("Delete report")
+        until("explicit single-report deletion confirmation","Delete saved report?",10)
+        Path("ui-tour/manual-delete-confirmation.png").write_bytes(ui.adb("exec-out","screencap","-p",binary=True))
+        tap("Cancel")
+        assert call("ack_incident_review",ackargs)["delete_eligible_at_ms"]==marked["delete_eligible_at_ms"]
+        assert "evidence" in call("read_incident_report",args),"Cancel accidentally removed the retained report"
+        tap("Delete report")
+        until("manual deletion confirmation reopened","Delete saved report?",10)
+        tap("Delete permanently")
+        for _ in range(15):
+            after_delete=call("list_incident_reports",{"device_id":device,"limit":25})
+            remaining={r["id"]:r for r in after_delete["reports"]}
+            if item["id"] not in remaining:break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("Confirmed local deletion did not remove selected synthetic report")
+        assert after_delete["count"]==before_delete["count"]-1, "Manual operation must remove exactly one saved report"
+        for rid, prior in previous.items():
+            if rid!=item["id"]:
+                assert rid in remaining,"Confirmed single deletion removed an unrelated report"
+                assert remaining[rid]==prior,"Unrelated report metadata or review state changed"
+        until("filtered local list refreshes to empty","No matching issues",15)
+        Path("ui-tour/manual-delete-done.png").write_bytes(ui.adb("exec-out","screencap","-p",binary=True))
+        ui.adb("shell","input","keyevent","KEYCODE_BACK")
+        print("PASS: signed local report deletion Cancel preserved receipt/grace; confirmation removed only selected report, preserved "+str(len(previous)-1)+" unrelated report(s), and refreshed UI")
+    finally:
+        ui.adb("shell","cmd","uimode","night",prior_night.group(1))
+        time.sleep(3)
 
 finally:
     ui.adb("forward","--remove","tcp:18765",check=False)
