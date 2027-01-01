@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.luminance
 import rikka.shizuku.Shizuku
 import kotlinx.coroutines.launch
 
@@ -34,8 +35,9 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Card(
             shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = if (ready)
-                MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+            colors = CardDefaults.cardColors(containerColor =
+                if (ready && MaterialTheme.colorScheme.surface.luminance() > 0.5f)
+                    MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
         ) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -119,10 +121,5 @@ private fun DiagnosticRow(label: String, badge: String, good: Boolean) {
 
 @Composable
 private fun StatusBadge(label: String, good: Boolean) {
-    Surface(shape = RoundedCornerShape(50),
-        color = if (good) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.secondaryContainer) {
-        Text(label, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium)
-    }
+    StatusBadge(label, if (good) Tone.GOOD else Tone.BAD)
 }

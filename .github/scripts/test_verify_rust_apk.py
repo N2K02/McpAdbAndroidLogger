@@ -1,4 +1,6 @@
 import struct
+import hashlib
+from unittest.mock import patch
 import unittest
 import tempfile
 import zipfile
@@ -39,14 +41,46 @@ class VerifyNativeApk(unittest.TestCase):
             baseline = Path(d) / "baseline.apk"
             with zipfile.ZipFile(baseline, "w", compression=zipfile.ZIP_DEFLATED) as z:
                 z.writestr("lib/arm64-v8a/libexisting.so", b"existing")
+            digests = {}
             with zipfile.ZipFile(candidate, "w", compression=zipfile.ZIP_DEFLATED) as z:
                 z.writestr("lib/arm64-v8a/libexisting.so", b"existing")
                 for abi, (machine, elf_class) in verify.ABIS.items():
                     z.writestr(f"lib/{abi}/libn2k02_log_parser.so", elf(machine=machine, elf_class=elf_class))
-            measured = verify.measure(candidate, baseline)
+                    updater = elf(machine=machine, elf_class=elf_class) + verify.UPDATER_SYMBOL
+                    z.writestr(f"lib/{abi}/libn2k02_updater_metadata.so", updater)
+                    digests[abi] = hashlib.sha256(updater).hexdigest()
+            with patch.object(verify, "UPDATER_DIGESTS", digests):
+                measured = verify.measure(candidate, baseline)
+                self.assertEqual(set(measured["updater_libraries"]), set(verify.ABIS))
+            # Production hashes must reject even correctly aligned synthetic binaries.
+            with self.assertRaises(AssertionError):
+                verify.measure(candidate, baseline)
             self.assertEqual(measured["rust_payload_uncompressed_bytes"], 512)
             self.assertGreater(measured["rust_payload_compressed_bytes"], 0)
             self.assertEqual(measured["baseline"]["all_native_uncompressed_bytes"], len(b"existing"))
             self.assertEqual(measured["apk_delta_bytes"], candidate.stat().st_size - baseline.stat().st_size)
             with self.assertRaises(AssertionError):
                 verify.measure(baseline)
+
+    def test_updater_requires_all_four_exact_abi_files_and_jni_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            candidate = Path(d) / "candidate.apk"
+            for missing, no_symbol, duplicate in (("x86", "", ""), ("", "x86", ""), ("", "", "x86")):
+                digests = {}
+                with zipfile.ZipFile(candidate, "w") as z:
+                    for abi, (machine, elf_class) in verify.ABIS.items():
+                        if abi == missing:
+                            continue
+                        data = elf(machine=machine, elf_class=elf_class)
+                        if abi != no_symbol:
+                            data += verify.UPDATER_SYMBOL
+                        path = f"lib/{abi}/libn2k02_updater_metadata.so"
+                        z.writestr(path, data)
+                        if abi == duplicate:
+                            import warnings
+                            with warnings.catch_warnings():
+                                warnings.simplefilter("ignore", UserWarning)
+                                z.writestr(path, data)
+                        digests[abi] = hashlib.sha256(data).hexdigest()
+                with zipfile.ZipFile(candidate) as z, self.assertRaises(AssertionError):
+                    verify.verify_updater(z, digests)

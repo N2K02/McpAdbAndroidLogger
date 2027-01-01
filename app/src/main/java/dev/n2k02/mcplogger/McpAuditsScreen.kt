@@ -346,7 +346,9 @@ private fun AuditJsonPreview(raw: String) {
 private fun McpAuditRow(entry: McpAuditEntry, onCopy: (String) -> Unit) {
     var expanded by remember(entry.id) { mutableStateOf(false) }
     OutlinedCard(onClick = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) {
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp).heightIn(min = 48.dp),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -368,7 +370,7 @@ private fun McpAuditRow(entry: McpAuditEntry, onCopy: (String) -> Unit) {
                 Spacer(Modifier.weight(1f))
                 Text(entry.status, style = MaterialTheme.typography.labelSmall,
                     color = if (entry.status == "OK" || entry.status == "Accepted")
-                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        Tone.GOOD.colors().dot else Tone.BAD.colors().dot)
                 Icon(if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                     contentDescription = if (expanded) "Collapse audit" else "Expand audit",
                     modifier = Modifier.size(20.dp))

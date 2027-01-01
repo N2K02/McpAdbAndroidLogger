@@ -102,6 +102,25 @@ def capture_layout(title, name, package):
     shot(name, w, h)
 
 
+def verify_updater_native(package):
+    """Require real signed consumer execution; never select Download or Install."""
+    marker = OUT / "updater-native-active.txt"
+    pattern = r"Rust metadata (?:array|object) scan active"
+    def observed():
+        return marker.exists() or bool(re.search(pattern, ui.adb("logcat", "-d", "-s", "N2K02Updater")))
+    if not observed():
+        # First-open metadata may have already completed during a logcat clear.
+        # Only a unique, enabled exact Check action is safe; no download/installation.
+        targets = [n for n in ui.nodes() if n.get("package") == package and
+                   n.get("enabled") == "true" and
+                   "Check for updates" in (n.get("text"), n.get("content-desc"))]
+        if len(targets) == 1:
+            ui.tap(targets[0])
+        await_state(observed, 45, "Signed shared updater native metadata scanner did not execute")
+    marker.write_text("Signed updater metadata scanner active\n")
+    print("PASS: actual signed consumer executed Rust updater metadata scan")
+
+
 def service_count(raw, package):
     return sum(1 for line in raw.splitlines()
                if re.search(r"^\s*\* ServiceRecord\{", line) and package + "/" in line
@@ -191,28 +210,54 @@ def main(package):
     ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("About & updates")
     capture_layout("About & updates", "reliability-updates", package)
-    # Large text screenshot and semantic containment check. Restore emulator
-    # state even on failure; screenshot is a visual baseline, not WCAG proof.
+    verify_updater_native(package)
+    # Signed app screenshots: explicit system dark with large text,
+    # and normal system light. Restore both settings even on failure.
+    old_night = re.search(r"Night mode:\s*(auto|yes|no)", ui.adb("shell", "cmd", "uimode", "night"))
+    assert old_night, "unrecognized emulator night-mode setting"
     try:
+        ui.adb("shell", "cmd", "uimode", "night", "yes")
         ui.adb("shell", "settings", "put", "system", "font_scale", "1.3")
-        time.sleep(2)
+        time.sleep(3)
+        tap_nav("Home", package)
+        capture_layout("Home", "reliability-home-dark-large", package)
         tap_nav("Settings", package)
         capture_layout("Settings", "reliability-settings-font130", package)
-    finally:
+        tap_nav("Logs", package)
+        capture_layout("Android Logcat", "reliability-logs-dark-large", package)
+        tap_nav("Audits", package)
+        capture_layout("MCP audits", "reliability-audits-dark-large", package)
+
         if old_scale == "null":
             ui.adb("shell", "settings", "delete", "system", "font_scale")
         else:
             ui.adb("shell", "settings", "put", "system", "font_scale", old_scale)
         time.sleep(2)
-    old_night = re.search(r"Night mode:\s*(auto|yes|no)", ui.adb("shell", "cmd", "uimode", "night"))
-    assert old_night, "unrecognized emulator night-mode setting"
-    try:
-        for night in ("yes", "no"):
-            ui.adb("shell", "cmd", "uimode", "night", night)
-            time.sleep(2)
-            tap_nav("Settings", package)
-            capture_layout("Settings", f"reliability-settings-night-{night}", package)
+        tap_nav("Settings", package)
+        capture_layout("Settings", "reliability-settings-night-yes", package)
+        tap("Local issues")
+        capture_layout("Local issues", "reliability-local-issues-dark", package)
+        ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("Connection")
+        capture_layout("Connection", "reliability-connection-dark", package)
+        ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("MCP connection")
+        capture_layout("MCP connection", "reliability-mcp-dark", package)
+        ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("About & updates")
+        capture_layout("About & updates", "reliability-updates-dark", package)
+
+        ui.adb("shell", "cmd", "uimode", "night", "no")
+        time.sleep(3)
+        tap_nav("Home", package)
+        capture_layout("Home", "reliability-home-light", package)
+        tap_nav("Settings", package)
+        capture_layout("Settings", "reliability-settings-night-no", package)
     finally:
+        if old_scale == "null":
+            ui.adb("shell", "settings", "delete", "system", "font_scale")
+        else:
+            ui.adb("shell", "settings", "put", "system", "font_scale", old_scale)
         ui.adb("shell", "cmd", "uimode", "night", old_night.group(1))
         time.sleep(2)
     tap_nav("Home", package)

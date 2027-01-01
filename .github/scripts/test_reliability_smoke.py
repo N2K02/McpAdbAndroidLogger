@@ -2,6 +2,8 @@ import unittest
 from xml.etree.ElementTree import Element
 from unittest.mock import patch
 import urllib.error
+import tempfile
+from pathlib import Path
 
 import reliability_smoke as smoke
 
@@ -66,6 +68,31 @@ class ReliabilityContracts(unittest.TestCase):
         self.assertEqual(smoke.probe(), "other")
         request.side_effect = urllib.error.URLError("connection refused")
         self.assertEqual(smoke.probe(), "closed")
+
+
+    def test_updater_runtime_never_selects_download_or_foreign_button(self):
+        package = "dev.n2k02.mcplogger"
+        target = node("Check for updates", (5, 5, 100, 40))
+        target.set("package", package)
+        target.set("enabled", "true")
+        foreign = node("Check for updates", (5, 50, 100, 80))
+        foreign.set("package", "other")
+        foreign.set("enabled", "true")
+        download = node("Download update", (5, 90, 100, 120))
+        download.set("package", package)
+        download.set("enabled", "true")
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(smoke, "OUT", Path(d)), patch.object(smoke.ui, "adb",
+                    side_effect=["", "Rust metadata array scan active"]), patch.object(smoke.ui, "nodes",
+                    return_value=[foreign, download, target]), patch.object(smoke.ui, "tap") as tap:
+                smoke.verify_updater_native(package)
+                tap.assert_called_once_with(target)
+                self.assertTrue((Path(d) / "updater-native-active.txt").exists())
+            (Path(d) / "updater-native-active.txt").unlink()
+            with patch.object(smoke, "OUT", Path(d)), patch.object(smoke.ui, "adb", return_value=""),                     patch.object(smoke.ui, "nodes", return_value=[foreign, download]),                     patch.object(smoke, "await_state", side_effect=AssertionError("no marker")),                     patch.object(smoke.ui, "tap") as tap:
+                with self.assertRaises(AssertionError):
+                    smoke.verify_updater_native(package)
+                tap.assert_not_called()
 
 
 if __name__ == "__main__":

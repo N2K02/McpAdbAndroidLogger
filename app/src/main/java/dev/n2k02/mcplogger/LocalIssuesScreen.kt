@@ -20,6 +20,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.n2k02.theme.N2K02DashboardMetricGrid
+import dev.n2k02.theme.N2K02DashboardMetricItem
+import dev.n2k02.theme.N2K02DashboardTone
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,7 +88,9 @@ internal fun LocalIssuesHomeCard(onClick:()->Unit) {
     val overview=rememberIssueOverview(archive).value
     val automatic=remember(preferences){IncidentArchiveDevice.periodic(app)}
     val count=overview?.optInt("unread_count")
-    ElevatedCard(onClick=onClick,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp)) {
+    OutlinedCard(onClick=onClick,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),
+        shape=RoundedCornerShape(24.dp),
+        colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.secondaryContainer) {
@@ -138,7 +143,8 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
     LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item(key="overview") {
-            ElevatedCard(shape=RoundedCornerShape(28.dp),modifier=Modifier.fillMaxWidth()) {
+            OutlinedCard(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth(),
+                colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -150,11 +156,17 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                         }
                         IconButton(onClick={refresh++}){Icon(Icons.Rounded.Refresh,"Refresh local issues")}
                     }
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        IssueMetric("Unread",overview?.optInt("unread_count"),Modifier.weight(1f))
-                        IssueMetric("AI read",overview?.optInt("awaiting_review_count"),Modifier.weight(1f))
-                        IssueMetric("Pending",overview?.optInt("pending_deletion_count"),Modifier.weight(1f))
-                    }
+                    N2K02DashboardMetricGrid(
+                        items=listOf(
+                            N2K02DashboardMetricItem("Unread", overview?.optInt("unread_count")?.toString() ?: "—",
+                                tone=if ((overview?.optInt("unread_count") ?: 0)>0) N2K02DashboardTone.WARN else N2K02DashboardTone.NEUTRAL),
+                            N2K02DashboardMetricItem("AI read", overview?.optInt("awaiting_review_count")?.toString() ?: "—",
+                                tone=N2K02DashboardTone.NEUTRAL),
+                            N2K02DashboardMetricItem("Pending", overview?.optInt("pending_deletion_count")?.toString() ?: "—",
+                                tone=N2K02DashboardTone.NEUTRAL),
+                        ),
+                        preferredColumns=3, compact=true,
+                    )
                     if(overview!=null){
                         val used=overview.optInt("count")
                         val cap=overview.optInt("capacity").coerceAtLeast(1)
@@ -205,7 +217,8 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
             if(result.failed) Text("Cannot read the local archive. Existing reports have not been cleared.",color=MaterialTheme.colorScheme.error)
             else LinearProgressIndicator(Modifier.fillMaxWidth())
         } else if(reports.isEmpty()) item(key="empty") {
-            ElevatedCard(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp)) {
+            OutlinedCard(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),
+                colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.fillMaxWidth().padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally,
                     verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Inbox,null,Modifier.size(40.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -227,17 +240,6 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
 }
 
 @Composable
-private fun IssueMetric(label:String,value:Int?,modifier:Modifier) {
-    Surface(modifier,shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surfaceVariant) {
-        Column(Modifier.padding(horizontal=10.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Text(value?.toString()?:"—",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,
-                color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
 private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expanded:Boolean,now:Long,onToggle:()->Unit){
     val context=LocalContext.current
     val status=row.issueFilter()
@@ -252,7 +254,8 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
         IssueFilter.READ -> colors.onSecondaryContainer
         else -> colors.onTertiaryContainer
     }
-    ElevatedCard(onClick=onToggle,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp)){
+    OutlinedCard(onClick=onToggle,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(24.dp),
+        colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surfaceContainerLow)){
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                 Surface(shape=RoundedCornerShape(14.dp),color=container){

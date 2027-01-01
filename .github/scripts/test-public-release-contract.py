@@ -5,8 +5,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-VERIFIED_EXP = "0.1.0-exp-a75ac468a5bf"
-VERIFIED_SHA = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+VERIFIED_EXP = "0.1.0-exp-80a6fbed752f"
+VERIFIED_SHA = "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"
 CORE_PIN = "0.1.0-exp-0da0bf8b156e"
 CORE_SHA = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 
@@ -25,7 +25,7 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertTrue(allowed_updater("0.1.54", (0, 1, 54)))
         self.assertTrue(allowed_updater("0.2.0", (0, 1, 54)))
         for bad in ("0.1.53", "0.1.0", "0.1.0-exp-15094e780544",
-                    "0.1.0-exp-a75ac468a5bf-SNAPSHOT", "0.1.+", "latest.release", ""):
+                    "0.1.0-exp-a75ac468a5bf", "0.1.0-exp-80a6fbed752f-SNAPSHOT", "0.1.+", "latest.release", ""):
             self.assertFalse(allowed_updater(bad, (0, 1, 54)), bad)
 
     def test_token_free_source(self):
@@ -42,6 +42,10 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertTrue(all(allowed_updater(v, (0, 1, 34)) for v in versions))
         if VERIFIED_EXP in versions:
             self.assertIn(VERIFIED_SHA, build)
+            self.assertIn("strictly(\"0.1.0-exp-80a6fbed752f\")", build)
+            self.assertIn("strictly(\"0.1.0-exp-8e62557f2b5e\")", build)
+            self.assertIn("75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f", build)
+            self.assertIn("dependsOn(verifyDashboardThemeArtifact)", build)
             self.assertIn(CORE_PIN, build)
             self.assertIn(CORE_SHA, build)
             self.assertIn('dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact)', build)

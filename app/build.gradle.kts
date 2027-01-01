@@ -33,6 +33,7 @@ android {
             keepDebugSymbols += "**/libcloudflared.so"
             keepDebugSymbols += "**/libtraceprocessor.so"
             keepDebugSymbols += "**/libadb_frame_scan.so"
+            keepDebugSymbols += "**/libn2k02_updater_metadata.so"
         }
     }
     compileOptions {
@@ -48,9 +49,14 @@ android {
         }
     }
 }
+// Updater and ADB may declare older compatible transitive theme versions.
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:0.1.0-exp-8e62557f2b5e")
+    resolutionStrategy.force("dev.n2k02:updater:0.1.0-exp-80a6fbed752f")
+}
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
+    implementation("dev.n2k02:theme:0.1.0-exp-8e62557f2b5e") { version { strictly("0.1.0-exp-8e62557f2b5e") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-80a6fbed752f") { version { strictly("0.1.0-exp-80a6fbed752f") } }
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
     implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
@@ -73,7 +79,7 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
+        val approved = mapOf("theme" to "0.1.0-exp-8e62557f2b5e", "updater" to "0.1.0-exp-80a6fbed752f", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
         check(found == approved) {
             "Shared N2K02 libraries must be pinned to approved versions: $approved (found $found)"
         }
@@ -183,8 +189,8 @@ val verifyAdbCoreArtifact = tasks.register("verifyAdbCoreArtifact") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyAdbCoreArtifact) }
 
 // Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
-val verifiedUpdaterVersion = "0.1.0-exp-a75ac468a5bf"
-val verifiedUpdaterChecksum = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+val verifiedUpdaterVersion = "0.1.0-exp-80a6fbed752f"
+val verifiedUpdaterChecksum = "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"
 val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
     group = "verification"
     doLast {
@@ -228,3 +234,22 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 verifySharedLibraries.configure { dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact) }
+
+// Immutable neutral dashboard theme; validate the actual original AAR as well
+// as the resolved graph verified above, before every Android build.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:theme:0.1.0-exp-8e62557f2b5e@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == "75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f") { "Theme AAR checksum mismatch" }
+        logger.lifecycle("Verified exact neutral Theme AAR digest $sha")
+    }
+}
+verifySharedLibraries.configure { dependsOn(verifyDashboardThemeArtifact) }
