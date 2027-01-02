@@ -5,7 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/** All 38 public MCP tools must remain invocable and return valid JSON-RPC. */
+/** All 40 public MCP tools must remain invocable and return valid JSON-RPC. */
 class McpAllToolsRegressionTest {
     private val app = "dev.n2k02.mcplogger"
     private val appTools = setOf("get_app_runtime", "get_app_ops",
@@ -38,7 +38,11 @@ class McpAllToolsRegressionTest {
         if (tool in LocalMcpProtocol.uiSessionTools) {
             args.put("device_id", "synthetic-device")
             if (tool == "queue_ui_session") args.put("request_id", "synthetic-request-01").put("package_name", app)
-            else args.put("session_id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+            else {
+                args.put("session_id","aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+                if(tool=="observe_ui" || tool=="perform_ui_action") args.put("package_name",app)
+                if(tool=="perform_ui_action") args.put("snapshot_id","bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").put("node_id","0.1").put("action","click")
+            }
         }
         if (tool == "search_logs") args.put("query", "AndroidRuntime")
         if (tool == "get_surfaceflinger_activity" ||
@@ -50,8 +54,8 @@ class McpAllToolsRegressionTest {
 
     @Test fun allAdvertisedToolsHaveDispatchCoverage() {
         val catalog = LocalMcpProtocol.builtInToolNames()
-        assertEquals(38, catalog.size)
-        assertEquals(38, catalog.distinct().size)
+        assertEquals(40, catalog.size)
+        assertEquals(40, catalog.distinct().size)
         catalog.forEach { tool ->
             val result = LocalMcpProtocol.execute(request(tool),
                 logsReader = { emptyList() },

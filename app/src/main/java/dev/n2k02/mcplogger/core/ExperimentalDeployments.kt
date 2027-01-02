@@ -137,12 +137,24 @@ internal object ExperimentalDeployments {
                     withTimeoutOrNull(30_000L) { wake.receive() }
                     continue
                 }
-                try { deploy(c,request) }
+                var laneHeld=false
+                try {
+                    while(authorized(c,request) && ready(c)) {
+                        if(UiAutomationLane.queue.tryMaintenance()) { laneHeld=true; break }
+                        current.value="Waiting for UI test session"
+                        delay(1000)
+                    }
+                    if(laneHeld && allowed(c,request)) deploy(c,request)
+                    else recordFailure(c,request,"expired_or_revoked")
+                }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     if (history(c).none { it.optString("id")==request.id })
                         recordFailure(c,request,e.message?.takeIf { it in SAFE_REASONS } ?: e.javaClass.simpleName)
-                } finally { releaseClaim(); current.value="Idle" }
+                } finally {
+                    if(laneHeld) UiAutomationLane.queue.releaseMaintenance()
+                    releaseClaim(); current.value="Idle"
+                }
             }
         } finally { cancelTransfer(); releaseClaim(); loop.set(false); current.value="Idle" }
     }

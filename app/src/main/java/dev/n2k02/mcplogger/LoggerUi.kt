@@ -156,6 +156,10 @@ fun LoggerApp(onQuit: () -> Unit) {
                     N2K02SettingsDivider()
                     SettingsRow("MCP connection", "Local MCP server and secure public tunnel",
                         Icons.Rounded.Cloud) { navigateTo(Page.BRIDGE) }
+                    N2K02SettingsDivider()
+                    SettingsRow("AI UI testing", "Authorize or stop automatic app testing in Android", Icons.Rounded.Settings) {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
                 }
                 N2K02SettingsGroup("Diagnostics") {
                     SettingsRow("Local issues", "Saved evidence, AI review and deletion status",

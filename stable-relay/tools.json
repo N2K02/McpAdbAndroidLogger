@@ -1083,5 +1083,90 @@
         "type": "oauth2"
       }
     ]
+  },
+  {
+    "description": "Read visible accessibility components in an active authorized same-signer app; returns a fresh snapshot and supported actions, not screenshots or editable text.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name"
+      ]
+    },
+    "name": "observe_ui",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Perform one semantic action on an exact component of a fresh single-use snapshot and return acceptance plus the next observation. Never blindly retry mutations.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        },
+        "snapshot_id": {
+          "type": "string",
+          "description": "Exact single-use snapshot ID from the latest observation"
+        },
+        "node_id": {
+          "type": "string",
+          "description": "Exact node ID from the observation"
+        },
+        "action": {
+          "type": "string",
+          "description": "One of click, long_click, scroll_forward, scroll_backward"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name",
+        "snapshot_id",
+        "node_id",
+        "action"
+      ]
+    },
+    "name": "perform_ui_action",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
   }
 ]

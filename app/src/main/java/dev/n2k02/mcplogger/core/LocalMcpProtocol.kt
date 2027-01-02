@@ -8,7 +8,7 @@ internal object LocalMcpProtocol {
     const val VERSION = "2025-11-25"
     // Readable through the original get_device_status tool even when an MCP client
     // still has an old tools/list cache. Never starts a shell diagnostic.
-    const val CATALOG_REVISION = "2027-01-02-ui-session-1"
+    const val CATALOG_REVISION = "2027-01-02-ui-session-2"
     private val names = listOf("get_device_status", "list_installed_apps", "get_live_logs",
         "search_logs", "get_crashes", "get_anrs", "get_cpu_usage",
         "get_frame_timing", "get_performance_snapshot", "get_decoder_surface_profile",
@@ -20,9 +20,9 @@ internal object LocalMcpProtocol {
         "get_app_services", "get_app_audio_state", "get_app_jobs", "get_thermal_state",
         "get_crash_triage", "get_device_capabilities", "list_incident_reports", "read_incident_report",
         "ack_incident_review", "capture_health_incident", "get_deployment_status", "queue_experimental_update",
-        "queue_ui_session", "get_ui_session_status", "end_ui_session")
+        "queue_ui_session", "get_ui_session_status", "end_ui_session", "observe_ui", "perform_ui_action")
 
-    internal val uiSessionTools = setOf("queue_ui_session", "get_ui_session_status", "end_ui_session")
+    internal val uiSessionTools = setOf("queue_ui_session", "get_ui_session_status", "end_ui_session", "observe_ui", "perform_ui_action")
 
     internal val deploymentTools = setOf("get_deployment_status", "queue_experimental_update")
 
@@ -93,13 +93,26 @@ internal object LocalMcpProtocol {
                         if (name in uiSessionTools) {
                             require(deviceIdentity != null && args.opt("device_id") is String &&
                                 args.optString("device_id") == deviceIdentity.optString("device_id"))
-                            val keys = if (name == "queue_ui_session") setOf("device_id", "package_name", "request_id")
-                                else setOf("device_id", "session_id")
+                            val keys = when(name) {
+                                "queue_ui_session" -> setOf("device_id","package_name","request_id")
+                                "observe_ui" -> setOf("device_id","session_id","package_name")
+                                "perform_ui_action" -> setOf("device_id","session_id","package_name","snapshot_id","node_id","action")
+                                else -> setOf("device_id","session_id")
+                            }
                             require(args.keys().asSequence().toSet() == keys && keys.all { args.opt(it) is String })
                             if (name == "queue_ui_session") {
                                 require(PerformanceDiagnostics.validPackage(args.optString("package_name")))
                                 require(args.optString("request_id").matches(Regex("[A-Za-z0-9_-]{16,80}")))
-                            } else require(args.optString("session_id").matches(Regex("[a-f0-9-]{36}")))
+                            } else {
+                                require(UiAutomationPolicy.uuid(args.optString("session_id")))
+                                if (name == "observe_ui" || name == "perform_ui_action")
+                                    require(PerformanceDiagnostics.validPackage(args.optString("package_name")))
+                                if (name == "perform_ui_action") {
+                                    require(UiAutomationPolicy.uuid(args.optString("snapshot_id")))
+                                    require(UiAutomationPolicy.node(args.optString("node_id")))
+                                    require(args.optString("action") in UiAutomationPolicy.actions)
+                                }
+                            }
                         }
                         val output = if (name in uiSessionTools) {
                             uiSessionReader?.invoke(name,args) ?: throw IllegalStateException("UI session unavailable")
@@ -198,7 +211,9 @@ internal object LocalMcpProtocol {
 ,
             "Reserve one app-scoped UI test session on this phone in FIFO order. This reservation does not grant screen capture or input permission.",
             "Read your own UI session state and queue position. Active session polling renews its bounded idle lease.",
-            "End your active UI session or cancel your queued session; the next queued session becomes eligible."
+            "End your active UI session or cancel your queued session; the next queued session becomes eligible.",
+            "Read visible accessibility components in an active authorized same-signer app; returns a fresh snapshot and supported actions, not screenshots or editable text.",
+            "Perform one semantic action on an exact component of a fresh single-use snapshot and return acceptance plus the next observation. Never blindly retry mutations."
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->
@@ -292,6 +307,12 @@ internal object LocalMcpProtocol {
                     if (name == "queue_ui_session") {
                         fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact target Android package"))
                         fields.put("request_id", JSONObject().put("type", "string").put("description", "Unique job ID, reused for retries only; 16-80 URL-safe characters"))
+                    } else if (name == "observe_ui" || name == "perform_ui_action") {
+                        fields.put("session_id", JSONObject().put("type", "string").put("description", "Exact active UI session ID"))
+                        fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact session target package"))
+                        if (name == "perform_ui_action") fields.put("snapshot_id", JSONObject().put("type", "string").put("description", "Exact single-use snapshot ID from the latest observation"))
+                        if (name == "perform_ui_action") fields.put("node_id", JSONObject().put("type", "string").put("description", "Exact node ID from the observation"))
+                        if (name == "perform_ui_action") fields.put("action", JSONObject().put("type", "string").put("description", "One of click, long_click, scroll_forward, scroll_backward"))
                     } else fields.put("session_id", JSONObject().put("type", "string").put("description", "Exact session ID returned by queue_ui_session"))
                 }
                 val schema = JSONObject().put("type", "object").put("properties", fields)
@@ -305,7 +326,11 @@ internal object LocalMcpProtocol {
                 }
                 if (name in deploymentTools) schema.put("required", JSONArray().put("device_id").apply { if (name == "queue_experimental_update") put("apk_url") })
                 if (name in uiSessionTools) schema.put("required", JSONArray().put("device_id").apply {
-                    if (name == "queue_ui_session") { put("package_name"); put("request_id") } else put("session_id")
+                    if (name == "queue_ui_session") { put("package_name"); put("request_id") } else {
+                        put("session_id")
+                        if (name == "observe_ui" || name == "perform_ui_action") put("package_name")
+                        if (name == "perform_ui_action") { put("snapshot_id"); put("node_id"); put("action") }
+                    }
                 })
                 if (name == "search_logs") schema.put("required", JSONArray().put("query"))
                 if (name in setOf("get_frame_timing", "get_decoder_surface_profile", "get_app_runtime", "get_app_ops",

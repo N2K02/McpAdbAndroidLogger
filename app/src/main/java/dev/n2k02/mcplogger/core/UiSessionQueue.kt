@@ -15,6 +15,7 @@ internal class UiSessionQueue(private val now: () -> Long) {
 
     private val waiting = ArrayDeque<Job>()
     private var active: Job? = null
+    private var maintenance = false
 
     private fun expired(j: Job, t: Long): Boolean =
         j.started?.let { t - it >= MAX_SESSION_MS || t - j.last >= IDLE_MS }
@@ -28,7 +29,7 @@ internal class UiSessionQueue(private val now: () -> Long) {
                 if (!it.busy) active = null
             }
         }
-        if (active == null && waiting.isNotEmpty()) {
+        if (!maintenance && active == null && waiting.isNotEmpty()) {
             active = waiting.removeFirst().apply { started = t; last = t }
         }
     }
@@ -105,6 +106,21 @@ internal class UiSessionQueue(private val now: () -> Long) {
         }
     }
 
+    @Synchronized fun tryMaintenance(): Boolean {
+        advance(now())
+        if (maintenance || active != null || waiting.isNotEmpty()) return false
+        maintenance = true
+        return true
+    }
+    @Synchronized fun releaseMaintenance() {
+        maintenance = false
+        advance(now())
+    }
+    @Synchronized fun canAct(owner: String, id: String, pkg: String): Boolean {
+        advance(now())
+        return active?.let { it.owner == owner && it.id == id && it.pkg == pkg && it.busy && !it.cancelled } == true
+    }
+
     @Synchronized fun clear() {
         waiting.clear()
         active?.cancelled = true
@@ -117,4 +133,8 @@ internal class UiSessionQueue(private val now: () -> Long) {
         const val MAX_SESSION_MS = 900_000L
         const val MAX_WAIT_MS = 1_200_000L
     }
+}
+
+internal object UiAutomationLane {
+    val queue = UiSessionQueue { android.os.SystemClock.elapsedRealtime() }
 }

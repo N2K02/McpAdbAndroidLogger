@@ -40,7 +40,7 @@ object LocalMcpServer {
     @Volatile private var active = false
     private val lock = Any()
     private val clients = LocalMcpSocketRegistry()
-    private val uiSessions = UiSessionQueue { android.os.SystemClock.elapsedRealtime() }
+    private val uiSessions = UiAutomationLane.queue
 
     fun start(context: Context): Boolean = synchronized(lock) {
         if (active && listener?.isClosed == false) return@synchronized true
@@ -314,7 +314,22 @@ object LocalMcpServer {
                 val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
                 val result = LocalMcpProtocol.execute(request,
                     uiSessionReader = { name, args ->
-                        synchronized(lock) {
+                        if (name == "observe_ui" || name == "perform_ui_action") {
+                            val service=UiAutomationService.connected
+                            val sid=args.getString("session_id")
+                            val pkg=args.getString("package_name")
+                            val valid={ active && clients.isCurrent(generation) && uiSessions.canAct(incidentPrincipal,sid,pkg) }
+                            if(service==null) JSONObject().put("status","local_authorization_required").put("next","enable_android_accessibility_locally")
+                            else try {
+                                uiSessions.withActive(incidentPrincipal,sid,pkg) {
+                                    if(!valid()) JSONObject().put("status","session_ended")
+                                    else if(name=="observe_ui") service.observe(sid,pkg)
+                                    else service.act(sid,pkg,args.getString("snapshot_id"),args.getString("node_id"),args.getString("action"),valid)
+                                }
+                            } catch (_: IllegalStateException) {
+                                JSONObject().put("status","session_not_active_or_busy").put("next","get_ui_session_status")
+                            }
+                        } else synchronized(lock) {
                             check(active && clients.isCurrent(generation))
                             val view = when (name) {
                                 "queue_ui_session" -> uiSessions.request(incidentPrincipal, args.getString("request_id"), args.getString("package_name"))
@@ -322,7 +337,12 @@ object LocalMcpServer {
                                 "end_ui_session" -> uiSessions.end(incidentPrincipal, args.getString("session_id"))
                                 else -> throw IllegalArgumentException()
                             }
-                            JSONObject().put("status", view.status).put("screen_control_available", false).apply {
+                            JSONObject().put("status",view.status).put("screen_control_available",UiAutomationService.connected!=null).apply {
+                                put("semantic_ui_available",UiAutomationService.connected!=null)
+                                put("screenshot_available",false)
+                                put("next",when(view.status) { "active" -> "observe_ui"; "queued","ending" -> "get_ui_session_status"; else -> "none" })
+                                if(view.status=="queued" || view.status=="ending") put("retry_after_ms",1500)
+                                if(view.status=="active") put("idle_timeout_ms",UiSessionQueue.IDLE_MS)
                                 view.sessionId?.let { put("session_id", it) }
                                 view.packageName?.let { put("package_name", it) }
                                 view.position?.let { put("queue_position", it) }

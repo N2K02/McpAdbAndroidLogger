@@ -70,6 +70,23 @@ class UiSessionQueueTest {
         }
     }
 
+    @Test fun deploymentAndUiNeverOverlap() {
+        assertTrue(queue.tryMaintenance())
+        val a=request(1)
+        val b=request(2)
+        assertEquals("queued",a.status)
+        assertEquals(2,b.position)
+        queue.releaseMaintenance()
+        assertEquals("active",queue.status("agent",a.sessionId!!).status)
+        assertFalse(queue.tryMaintenance())
+        queue.end("agent",a.sessionId!!)
+        assertFalse(queue.tryMaintenance())
+        queue.end("agent",b.sessionId!!)
+        assertTrue(queue.tryMaintenance())
+        queue.clear()
+        assertFalse(queue.tryMaintenance())
+        queue.releaseMaintenance()
+    }
     @Test fun scopeAndExceptionRelease() {
         val a = request(1)
         assertTrue(runCatching { queue.withActive("other", a.sessionId!!, a.packageName!!) {} }.isFailure)
