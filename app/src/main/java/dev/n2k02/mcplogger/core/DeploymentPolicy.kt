@@ -10,6 +10,8 @@ internal data class DeploymentRelease(val tag: String, val version: Long, val ur
 internal object DeploymentPolicy {
     const val MAX_BYTES = 512L * 1024 * 1024
     private val packagePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+    // Both standard and explicitly supported Gecko PR releases use the exact PR build contract.
+    private val experimentalPrTag = Regex("experimental(?:-gecko)?-pr-[1-9][0-9]*-run-([1-9][0-9]*)")
     private val blocked = setOf("dev.n2k02.mcplogger","dev.n2k02.localadb","dev.n2k02.nshield","moe.shizuku.privileged.api")
     fun validPackage(value: String) = value.length in 3..180 && packagePattern.matches(value)
     fun allowedPackage(value: String) = validPackage(value) && value.lowercase() !in blocked
@@ -30,7 +32,7 @@ internal object DeploymentPolicy {
     fun channelOf(tag: String, prerelease: Boolean): ReleaseChannel? {
         if (!tag.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
         val kind = when {
-            Regex("experimental-pr-[1-9][0-9]*-run-[1-9][0-9]*").matches(tag) -> ReleaseChannel.EXPERIMENTAL
+            experimentalPrTag.matches(tag) -> ReleaseChannel.EXPERIMENTAL
             Regex("(?i)(?:^|[._-])alpha(?:[0-9._-]|$)").containsMatchIn(tag) -> ReleaseChannel.ALPHA
             Regex("(?i)(?:^|[._-])beta(?:[0-9._-]|$)").containsMatchIn(tag) -> ReleaseChannel.BETA
             Regex("(?i)(?:^|[._-])experimental(?:[0-9._-]|$)").containsMatchIn(tag) -> ReleaseChannel.EXPERIMENTAL
@@ -75,7 +77,7 @@ internal object DeploymentPolicy {
         if (release.optBoolean("draft") || !release.has("prerelease") || target.channel == ReleaseChannel.DISABLED) return null
         val tag = release.optString("tag_name")
         if (channelOf(tag, release.optBoolean("prerelease")) != target.channel) return null
-        val run = Regex("experimental-pr-[1-9][0-9]*-run-([1-9][0-9]*)").matchEntire(tag)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val run = experimentalPrTag.matchEntire(tag)?.let { it.groupValues[1].toLongOrNull() ?: return null } ?: 0L
         val body = release.optString("body")
         val version = Regex("(?m)^Version code: ([0-9]+)\\s*$").find(body)?.groupValues?.get(1)?.toLongOrNull() ?: return null
         if (version <= installed) return null

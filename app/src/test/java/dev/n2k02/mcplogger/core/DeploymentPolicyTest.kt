@@ -102,4 +102,41 @@ class DeploymentPolicyTest {
         assertEquals(-32602,call(JSONObject().put("device_id","phone").put("package_name","com.aidx.app")).getJSONObject("error").getInt("code"))
         assertEquals(3,calls)
     }
+
+
+    @Test fun geckoPrEditionUsesExactSuccessfulPrBuildContract() {
+        val target = DeploymentTarget("AAYoutube","com.aayoutube.app")
+        val tag = "experimental-gecko-pr-74-run-1319"
+        val apk = "AAYoutube-gecko-10.5-experimental.40.apk"
+        val url = "https://github.com/N2K02/AAYoutube/releases/download/$tag/$apk"
+        val json = release().put("tag_name",tag)
+            .put("body","Version code: 101319\\n_Built from `bbbbbbb`_")
+        json.getJSONArray("assets").getJSONObject(0).put("name",apk).put("browser_download_url",url)
+        assertEquals(ReleaseChannel.EXPERIMENTAL,DeploymentPolicy.directRelease(url)?.channel)
+        val selected = DeploymentPolicy.release(target,json,101318,url)!!
+        assertEquals(1319L,selected.run)
+        assertEquals(101319L,selected.version)
+        assertEquals(url,selected.url)
+        val green = run().put("run_number",1319)
+        assertTrue(DeploymentPolicy.green(selected,green,head,commit()))
+        assertFalse(DeploymentPolicy.green(selected,run().put("run_number",1318),head,commit()))
+        assertFalse(DeploymentPolicy.green(selected,run().put("run_number",1319).put("conclusion","failure"),head,commit()))
+        assertFalse(DeploymentPolicy.green(selected,run().put("run_number",1319).put("status","in_progress"),head,commit()))
+        assertFalse(DeploymentPolicy.green(selected,run().put("run_number",1319).put("head_sha",built),head,commit()))
+        assertFalse(DeploymentPolicy.green(selected,green,head,commit().put("parents",JSONArray())))
+        assertFalse(DeploymentPolicy.green(selected,run().put("run_number",1319).put("event","push").put("head_branch","main").put("head_sha",built),built,commit()))
+        assertNull(DeploymentPolicy.release(target,json,101319,url))
+        assertNull(DeploymentPolicy.release(target,json,101318,url.replace("gecko-10.5","other-10.5")))
+        assertNull(DeploymentPolicy.release(target,JSONObject(json.toString()).put("prerelease",false),101318,url))
+        val badDigest = JSONObject(json.toString())
+        badDigest.getJSONArray("assets").getJSONObject(0).put("digest","")
+        assertNull(DeploymentPolicy.release(target,badDigest,101318,url))
+    }
+    @Test fun overflowingPrBuildRunCannotFallBackToGenericReleaseRules() {
+        val tag = "experimental-gecko-pr-74-run-999999999999999999999"
+        val url = "https://github.com/N2K02/AAYoutube/releases/download/$tag/AAYoutube.apk"
+        val json = release().put("tag_name",tag)
+        json.getJSONArray("assets").getJSONObject(0).put("name","AAYoutube.apk").put("browser_download_url",url)
+        assertNull(DeploymentPolicy.release(DeploymentTarget("AAYoutube","com.aayoutube.app"),json,1,url))
+    }
 }
