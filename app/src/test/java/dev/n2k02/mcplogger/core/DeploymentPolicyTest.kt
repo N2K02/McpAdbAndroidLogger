@@ -110,7 +110,7 @@ class DeploymentPolicyTest {
         val apk = "AAYoutube-gecko-10.5-experimental.40.apk"
         val url = "https://github.com/N2K02/AAYoutube/releases/download/$tag/$apk"
         val json = release().put("tag_name",tag)
-            .put("body","Version code: 101319\\n_Built from `bbbbbbb`_")
+            .put("body","Version code: 101319\n_Built from `bbbbbbb`_")
         json.getJSONArray("assets").getJSONObject(0).put("name",apk).put("browser_download_url",url)
         assertEquals(ReleaseChannel.EXPERIMENTAL,DeploymentPolicy.directRelease(url)?.channel)
         val selected = DeploymentPolicy.release(target,json,101318,url)!!
