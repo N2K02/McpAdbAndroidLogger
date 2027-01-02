@@ -76,12 +76,39 @@ internal object ExperimentalDeployments {
                 put("history",JSONArray(history(c).take(if (includeHistory) 40 else 10)))
             }
         }
+    data class HistoryDeletion(val removed: Int, val retained: Int, val cacheCleaned: Boolean)
+    @Synchronized fun deleteHistory(c: Context, id: String? = null): HistoryDeletion {
+        val old = history(c)
+        val active = activeRequest?.id
+        val remaining = old.filter { row ->
+            val rowId = row.optString("id")
+            (id != null && rowId != id) || rowId == active
+        }
+        val retained = old.count { (id == null || it.optString("id") == id) && it.optString("id") == active }
+        val cleaned = active != null || runCatching {
+            val stage = File(c.cacheDir, "experimental-deployment")
+            !stage.exists() || stage.deleteRecursively()
+        }.getOrDefault(false)
+        if (!cleaned) return HistoryDeletion(0, retained, false)
+        if (remaining.size != old.size) {
+            check(prefs(c).edit().putString("history", JSONArray(remaining).toString()).commit())
+            revision.value++
+        }
+        return HistoryDeletion(old.size - remaining.size, retained, true)
+    }
+
+    @Synchronized private fun claimNext(): Request? = synchronized(queued) {
+        queued.values.firstOrNull()?.also { activeRequest = it; queued.remove(it.id) }
+    }
+    @Synchronized private fun releaseClaim() { activeRequest = null; revision.value++ }
     private fun requestInfo(r: Request) = JSONObject().put("id",r.id).put("apk_url",r.url)
         .put("package_name",r.pkg ?: JSONObject.NULL)
     @Synchronized fun queue(c: Context, apkUrl: String, pkg: String? = null): JSONObject {
         if (!remote(c)) return JSONObject().put("status","not_authorized")
-        if (DeploymentPolicy.directRelease(apkUrl) == null || (pkg != null && !DeploymentPolicy.allowedPackage(pkg)))
+        if (DeploymentPolicy.directRelease(apkUrl) == null || (pkg != null && !DeploymentPolicy.validPackage(pkg)))
             return JSONObject().put("status","invalid_release_request")
+        if (pkg != null && !DeploymentPolicy.allowedPackage(pkg))
+            return JSONObject().put("status","protected_package").put("detail","This app requires a manual update to preserve privileged service availability.")
         if (!MonitorState.foregroundServiceActive.value) return JSONObject().put("status","logger_service_stopped")
         val request = synchronized(queued) {
             val existing = activeRequest?.takeIf { it.url == apkUrl && it.pkg == pkg } ?: queued.values.firstOrNull { it.url == apkUrl && it.pkg == pkg }
@@ -98,27 +125,26 @@ internal object ExperimentalDeployments {
         try {
             File(c.cacheDir,"experimental-deployment").deleteRecursively()
             while (currentCoroutineContext().isActive) {
-                val request = synchronized(queued) { queued.values.firstOrNull()?.also { queued.remove(it.id) } }
+                val request = claimNext()
                 if (request == null) { current.value="Idle"; wake.receive(); continue }
                 if (!authorized(c,request)) {
-                    recordFailure(c,request,"expired_or_revoked")
+                    try { recordFailure(c,request,"expired_or_revoked") } finally { releaseClaim() }
                     continue
                 }
                 if (!ready(c)) {
-                    synchronized(queued) { queued[request.id]=request }
+                    synchronized(this) { synchronized(queued) { queued[request.id]=request }; releaseClaim() }
                     current.value="Waiting for unlocked phone and Shizuku"
                     withTimeoutOrNull(30_000L) { wake.receive() }
                     continue
                 }
-                activeRequest=request
                 try { deploy(c,request) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     if (history(c).none { it.optString("id")==request.id })
                         recordFailure(c,request,e.message?.takeIf { it in SAFE_REASONS } ?: e.javaClass.simpleName)
-                } finally { activeRequest=null; current.value="Idle"; revision.value++ }
+                } finally { releaseClaim(); current.value="Idle" }
             }
-        } finally { cancelTransfer(); activeRequest=null; loop.set(false); current.value="Idle" }
+        } finally { cancelTransfer(); releaseClaim(); loop.set(false); current.value="Idle" }
     }
     private val SAFE_REASONS = setOf("No green experimental release","App is not installed","Shizuku not ready","NetworkCore unavailable","Release no longer authorized","APK verification failed","Installation failed","Launch failed","GitHub metadata unavailable","No matching verified release")
     private fun recordFailure(c: Context, request: Request, reason: String) {

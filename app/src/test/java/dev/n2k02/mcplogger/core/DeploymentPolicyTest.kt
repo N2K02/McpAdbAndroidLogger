@@ -86,14 +86,20 @@ class DeploymentPolicyTest {
         fun call(args:JSONObject):JSONObject=LocalMcpProtocol.execute(JSONObject().put("jsonrpc","2.0").put("id",1)
             .put("method","tools/call").put("params",JSONObject().put("name","queue_experimental_update").put("arguments",args)),
             deviceIdentity=JSONObject().put("device_id","phone"),
-            deploymentReader={_,_->calls++;JSONObject().put("status","queued")})!!
+            deploymentReader={_,args->
+                calls++
+                val pkg=args.optString("package_name")
+                JSONObject().put("status",if(pkg.isNotEmpty()&&!DeploymentPolicy.allowedPackage(pkg)) "protected_package" else "queued")
+            })!!
         val good=JSONObject().put("device_id","phone").put("apk_url","https://github.com/N2K02/AIDX/releases/download/experimental-pr-6-run-98/AIDX.apk")
         assertFalse(call(good).has("error"))
         assertEquals(-32602,call(JSONObject(good.toString()).put("url","https://example.org/a.apk")).getJSONObject("error").getInt("code"))
         assertEquals(-32602,call(JSONObject(good.toString()).put("device_id","other")).getJSONObject("error").getInt("code"))
-        assertEquals(-32602,call(JSONObject(good.toString()).put("package_name","dev.n2k02.localadb")).getJSONObject("error").getInt("code"))
+        val blocked=call(JSONObject(good.toString()).put("package_name","dev.n2k02.localadb"))
+        assertFalse(blocked.has("error"))
+        assertEquals("protected_package",JSONObject(blocked.getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text")).getString("status"))
         assertFalse(call(JSONObject(good.toString()).put("package_name","com.aidx.app")).has("error"))
         assertEquals(-32602,call(JSONObject().put("device_id","phone").put("package_name","com.aidx.app")).getJSONObject("error").getInt("code"))
-        assertEquals(2,calls)
+        assertEquals(3,calls)
     }
 }

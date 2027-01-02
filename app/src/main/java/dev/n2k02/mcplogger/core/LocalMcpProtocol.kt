@@ -84,7 +84,7 @@ internal object LocalMcpProtocol {
                             val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name", "apk_url") else setOf("device_id")
                             require(args.keys().asSequence().toSet().let { keys -> keys.all { it in allowed } && keys.contains("device_id") && (name != "queue_experimental_update" || keys.contains("apk_url")) })
                             if (args.has("apk_url")) require(args.opt("apk_url") is String && DeploymentPolicy.directRelease(args.optString("apk_url")) != null)
-                            if (name == "queue_experimental_update" && args.has("package_name")) require(args.opt("package_name") is String && DeploymentPolicy.allowedPackage(args.optString("package_name")))
+                            if (name == "queue_experimental_update" && args.has("package_name")) require(args.opt("package_name") is String && DeploymentPolicy.validPackage(args.optString("package_name")))
                         }
                         val output = if (name in deploymentTools) {
                             deploymentReader?.invoke(name,args) ?: throw IllegalStateException("Deployment unavailable")

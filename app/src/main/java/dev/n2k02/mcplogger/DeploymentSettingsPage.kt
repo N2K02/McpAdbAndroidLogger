@@ -1,8 +1,10 @@
 package dev.n2k02.mcplogger
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -11,100 +13,193 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.n2k02.mcplogger.core.ExperimentalDeployments
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
 internal fun DeploymentSettingsPage(modifier: Modifier = Modifier) {
-    val c=LocalContext.current.applicationContext
+    val c = LocalContext.current.applicationContext
     val activity by ExperimentalDeployments.current.collectAsState()
     val revision by ExperimentalDeployments.revision.collectAsState()
-    val enabled=remember(revision) { ExperimentalDeployments.remote(c) }
-    val history=remember(revision) { ExperimentalDeployments.history(c) }
+    val enabled = remember(revision) { ExperimentalDeployments.remote(c) }
+    val history = remember(revision) { ExperimentalDeployments.history(c) }
+    val activeId = remember(revision, activity) { ExperimentalDeployments.status(c, true).optJSONObject("active_request")?.optString("id") }
     var confirm by remember { mutableStateOf(false) }
+    var deleteTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf(false) }
     var notice by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     fun setConsent(on: Boolean) {
-        notice=runCatching { ExperimentalDeployments.setGlobalConsent(c,on); "" }.getOrElse { "Unable to save permission" }
+        notice = runCatching { ExperimentalDeployments.setGlobalConsent(c, on); "" }.getOrElse { "Unable to save permission" }
     }
-    LazyColumn(modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    val shown = remember(history, query) {
+        history.filter { query.isBlank() || it.optString("package_name").contains(query,true) ||
+            it.optString("repository").contains(query,true) || it.optString("apk").contains(query,true) }
+    }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
-            Card {
-                Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.Download,null,Modifier.size(26.dp))
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Download, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
-                            Text("MCP APK installation",style=MaterialTheme.typography.titleLarge)
-                            Text(if(enabled) activity else "Disabled",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
+                            Text("Remote APK installation", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(if (enabled) activity else "Disabled", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(enabled,{ if(it) confirm=true else setConsent(false) })
+                        Switch(enabled, { if (it) confirm = true else setConsent(false) })
                     }
-                    Text("MCP can submit an APK release link and install the verified update automatically. No per-app approval or channel selection.",style=MaterialTheme.typography.bodyMedium)
-                    Text("Stable · Experimental · Beta · Alpha",style=MaterialTheme.typography.labelMedium)
-                    Text("Existing apps only. Package, signature, digest and newer version are verified. Protected services remain excluded.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    if(notice.isNotBlank()) Text(notice,color=MaterialTheme.colorScheme.error)
+                    Text("Verified updates only · Stable, Experimental, Beta, Alpha", style = MaterialTheme.typography.labelSmall)
+                    Text("Existing apps only. Package, signature, digest and newer version are verified. Protected services remain excluded.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         item {
-            Text("Installation history",style=MaterialTheme.typography.titleLarge)
-            Text("Latest 40 attempts · Stored on this phone",style=MaterialTheme.typography.bodySmall)
-            if(history.isNotEmpty()) OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
-                placeholder={Text("Search installations")},leadingIcon={Icon(Icons.Rounded.Search,null)})
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Installation history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("${history.size} attempts · Latest 40 · On device", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { deleteTarget = "*" }, enabled = !deleting) {
+                    Icon(Icons.Rounded.DeleteSweep, "Clear all installation history and temporary APKs",
+                        tint = MaterialTheme.colorScheme.error)
+                }
+            }
         }
-        val shown=history.filter { query.isBlank() || it.optString("package_name").contains(query,true) ||
-            it.optString("repository").contains(query,true) || it.optString("apk").contains(query,true) }
-        if(shown.isEmpty()) item { Text(if(history.isEmpty()) "No installations yet" else "No matching installations",Modifier.padding(20.dp)) }
-        items(shown,key={it.optString("id")}) { DeploymentHistoryCard(it) }
+        if (notice.isNotBlank() || deleting) item {
+            Text(if (deleting) "Cleaning up…" else notice, Modifier.padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (history.isNotEmpty()) item {
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                shape = MaterialTheme.shapes.large, placeholder = { Text("Search installations") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } })
+        }
+        if (shown.isEmpty()) item {
+            Text(if (history.isEmpty()) "No installations yet" else "No matching installations",
+                Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+        items(shown, key = { it.optString("id") }) { entry ->
+            val id = entry.optString("id")
+            DeploymentHistoryCard(entry, !deleting && id != activeId) { deleteTarget = id }
+        }
     }
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Allow unattended MCP updates?")},
-        text={Text("Any connected MCP client with deployment access can request verified updates to eligible installed apps without another prompt. Active work may be interrupted. Turn off this switch to revoke permission.")},
-        confirmButton={TextButton(onClick={confirm=false;setConsent(true)}){Text("Allow")}},
-        dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Allow unattended MCP updates?") },
+        text = { Text("Any connected MCP client with deployment access can request verified updates to eligible installed apps without another prompt. Active work may be interrupted. Turn off this switch to revoke permission.") },
+        confirmButton = { TextButton(onClick = { confirm = false; setConsent(true) }) { Text("Allow") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+    deleteTarget?.let { target ->
+        AlertDialog(onDismissRequest = { deleteTarget = null },
+            title = { Text(if (target == "*") "Clear installation history?" else "Delete installation?") },
+            text = { Text("Remove the selected history and unused private temporary APK files. Active and queued deployments and installed apps are kept.") },
+            confirmButton = { TextButton(onClick = {
+                deleteTarget = null
+                deleting = true
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) { ExperimentalDeployments.deleteHistory(c, target.takeUnless { it == "*" }) }
+                        notice = if (!result.cacheCleaned) "Temporary file cleanup failed. Retry."
+                            else "${result.removed} removed" + if (result.retained > 0) " · ${result.retained} active kept" else ""
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { notice = "Could not clear installation history. Retry." }
+                    finally { deleting = false }
+                }
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } })
+    }
 }
 
 @Composable
-private fun DeploymentHistoryCard(entry: JSONObject) {
-    var release by rememberSaveable { mutableStateOf(false) }
-    var diagnostics by rememberSaveable { mutableStateOf(false) }
-    Card {
-        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(entry.optString("repository").substringAfter('/'),style=MaterialTheme.typography.titleLarge)
-            Text(entry.optString("status").replace('_',' '),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
-            Text("${entry.optString("old_version")} → ${entry.optString("new_version",entry.optString("new_version_code"))}",style=MaterialTheme.typography.titleMedium)
-            Text("Version codes: ${entry.optLong("old_version_code")} → ${entry.optLong("new_version_code")}",style=MaterialTheme.typography.bodySmall)
-            val installed=entry.optLong("installed_at_ms")
-            val time=if(installed>0) installed else entry.optLong("started_at_ms")
-            Text((if(installed>0) "Installed: " else "Attempted: ")+DateFormat.getDateTimeInstance().format(Date(time)),style=MaterialTheme.typography.bodySmall)
-            Text(entry.optString("apk"),style=MaterialTheme.typography.bodySmall)
-            Text("${entry.optString("channel","Experimental")} · CI run #${entry.optLong("run_number")} · ${entry.optString("built_commit")}",style=MaterialTheme.typography.bodySmall)
-            if(entry.has("launch_result"))Text("Launch: ${entry.optString("launch_result").replace('_',' ')}",style=MaterialTheme.typography.bodySmall)
-            HorizontalDivider()
-            TextButton(onClick={release=!release},modifier=Modifier.fillMaxWidth()) {
-                Text("Release notes & verification",Modifier.weight(1f));Icon(if(release) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null)
-            }
-            if(release) {
-                Text(entry.optString("release_notes"),style=MaterialTheme.typography.bodySmall)
-                Text("SHA-256: ${entry.optString("sha256")}",style=MaterialTheme.typography.bodySmall)
-                Text("Tag: ${entry.optString("tag")}",style=MaterialTheme.typography.bodySmall)
-                Text("APK size: ${entry.optLong("size_bytes")} bytes",style=MaterialTheme.typography.bodySmall)
-            }
-            if(entry.has("diagnostics")) {
-                TextButton(onClick={diagnostics=!diagnostics},modifier=Modifier.fillMaxWidth()) {
-                    Text("Post-install diagnostics",Modifier.weight(1f));Icon(if(diagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null)
+private fun DeploymentHistoryCard(entry: JSONObject, canDelete: Boolean, onDelete: () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val name = entry.optString("repository").substringAfter('/').ifBlank { entry.optString("package_name") }
+    val status = entry.optString("status")
+    val verified = entry.optLong("installed_at_ms") > 0
+    val busy = status in setOf("downloading", "installing")
+    val color = when {
+        verified -> MaterialTheme.colorScheme.primary
+        busy -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.error
+    }
+    val time = entry.optLong("installed_at_ms").takeIf { it > 0 } ?: entry.optLong("started_at_ms")
+    val date = remember(time) { DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(time)) }
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = if (expanded) "Hide details" else "Show details") { expanded = !expanded }
+                    .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = color.copy(alpha = 0.12f), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(if (verified) Icons.Rounded.CheckCircle else if (busy) Icons.Rounded.Schedule else Icons.Rounded.ErrorOutline,
+                                null, tint = color, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                        Text(status.replace('_',' '), style = MaterialTheme.typography.labelMedium, color = color)
+                        Text("${entry.optString("channel","Experimental")} · $date", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))
                 }
-                if(diagnostics) {
-                    val d=entry.optJSONObject("diagnostics")
-                    for(name in listOf("runtime","cpu","crashes_anrs")) {
-                        Text(name.replace('_',' '),style=MaterialTheme.typography.titleSmall)
-                        Text(d?.optJSONObject(name)?.toString(2).orEmpty().take(12000),style=MaterialTheme.typography.bodySmall)
+                IconButton(onClick = onDelete, enabled = canDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, "Delete $name installation", tint = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (expanded) {
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+                SelectionContainer {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DeploymentDetail("Package", entry.optString("package_name"))
+                        DeploymentDetail("Versions", "${entry.optString("old_version")} → ${entry.optString("new_version",entry.optString("new_version_code"))}")
+                        DeploymentDetail("Version codes", "${entry.optLong("old_version_code")} → ${entry.optLong("new_version_code")}")
+                        DeploymentDetail("Date", DateFormat.getDateTimeInstance().format(Date(time)))
+                        DeploymentDetail("APK", entry.optString("apk"))
+                        DeploymentDetail("CI run", "${entry.optLong("run_number")} · ${entry.optString("built_commit")}")
+                        if (entry.has("launch_result")) DeploymentDetail("Launch", entry.optString("launch_result").replace('_',' '))
+                        if (entry.has("detail")) DeploymentDetail("Result", entry.optString("detail"))
+                        HorizontalDivider()
+                        Text("Release notes & verification", style = MaterialTheme.typography.labelLarge)
+                        Text(entry.optString("release_notes"), style = MaterialTheme.typography.bodySmall)
+                        DeploymentDetail("SHA-256", entry.optString("sha256"))
+                        DeploymentDetail("Tag", entry.optString("tag"))
+                        DeploymentDetail("APK size", "${entry.optLong("size_bytes")} bytes")
+                        entry.optJSONObject("diagnostics")?.let { d ->
+                            HorizontalDivider()
+                            Text("Post-install diagnostics", style = MaterialTheme.typography.labelLarge)
+                            for (field in listOf("runtime","cpu","crashes_anrs")) {
+                                Text(field.replace('_',' '), style = MaterialTheme.typography.labelMedium)
+                                Text(d.optJSONObject(field)?.toString(2).orEmpty().take(12000), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
             }
-            if(entry.has("detail"))Text(entry.optString("detail"),style=MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun DeploymentDetail(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+        Text(label, Modifier.width(88.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value.ifBlank { "Unknown" }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
     }
 }

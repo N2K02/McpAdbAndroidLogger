@@ -249,7 +249,7 @@ export class McpRoute {
           const probe = { jsonrpc: "2.0", id: "device-probe", method: "tools/call",
             params: { name: "get_device_status", arguments: { device_id: device.device_id } } };
           const status = await this.phoneRpc(device, probe, 3500);
-          if (!status || status.result.isError) return { ...data, connection_status: "unreachable", connection_verified: false };
+          if (!status || !status.result || status.result.isError) return { ...data, connection_status: "unreachable", connection_verified: false };
           const payload = JSON.parse(status.result.content[0].text);
           return { ...data, connection_verified: true,
             diagnostics_ready: payload.on_demand_health_ready === true };
@@ -279,7 +279,15 @@ export class McpRoute {
       const response = await this.proxy(upstream, target, new TextEncoder().encode(JSON.stringify(msg)), target.relayKey, timeoutMs);
       if (response.status !== 200) return null;
       const reply = await response.json();
-      if (reply?.jsonrpc !== "2.0" || reply.id !== msg.id || !Array.isArray(reply.result?.content)) return null;
+      if (reply?.jsonrpc !== "2.0" || reply.id !== msg.id) return null;
+      // A protocol rejection is not an identity-verified result. Report only
+      // fixed error codes from the authenticated selected route, never raw text.
+      if (reply.error) {
+        if (reply.error.code === -32602) return { jsonrpc: "2.0", id: msg.id,
+          error: { code: -32602, message: "Selected phone rejected tool arguments or deployment policy; no fallback" } };
+        return null;
+      }
+      if (!Array.isArray(reply.result?.content)) return null;
       const item = reply.result.content[0];
       if (item?.type !== "text" || typeof item.text !== "string") return null;
       const payload = JSON.parse(item.text);
