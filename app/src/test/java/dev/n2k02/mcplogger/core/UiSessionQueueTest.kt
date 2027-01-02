@@ -87,6 +87,30 @@ class UiSessionQueueTest {
         assertFalse(queue.tryMaintenance())
         queue.releaseMaintenance()
     }
+    @Test fun maintenanceTicketPreservesArrivalOrderAndCannotStarve() {
+        val first=request(1)
+        val second=request(2)
+        assertFalse(queue.tryMaintenance())
+        val third=request(3)
+        assertEquals(3,third.position)
+        queue.end("agent",first.sessionId!!)
+        assertEquals("active",queue.status("agent",second.sessionId!!).status)
+        queue.end("agent",second.sessionId!!)
+        assertEquals("queued",queue.status("agent",third.sessionId!!).status)
+        assertTrue(queue.tryMaintenance())
+        assertEquals("queued",queue.status("agent",third.sessionId!!).status)
+        queue.releaseMaintenance()
+        assertEquals("active",queue.status("agent",third.sessionId!!).status)
+    }
+    @Test fun cancelledMaintenanceDoesNotBlockWaitingSessions() {
+        val first=request(1)
+        assertFalse(queue.tryMaintenance())
+        val second=request(2)
+        queue.end("agent",first.sessionId!!)
+        assertEquals("queued",queue.status("agent",second.sessionId!!).status)
+        queue.cancelMaintenanceRequest()
+        assertEquals("active",queue.status("agent",second.sessionId!!).status)
+    }
     @Test fun scopeAndExceptionRelease() {
         val a = request(1)
         assertTrue(runCatching { queue.withActive("other", a.sessionId!!, a.packageName!!) {} }.isFailure)

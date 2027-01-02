@@ -266,17 +266,18 @@ export class McpRoute {
     if (!target || !target.shared) return toolError(msg.id, "Device not available or not authorized for shared diagnostics");
     if (!online(target)) return toolError(msg.id, "Selected device offline; no fallback");
 
-    const result = await this.phoneRpc(target, msg);
+    const principal = request.headers.get("X-Logger-UI-Principal");
+    const result = await this.phoneRpc(target, msg, 65000, principal);
     if (!result) return toolError(msg.id, "Selected device diagnostic unavailable or identity could not be verified; no fallback");
     return this.decorate(json(result), msg, target);
   }
 
-  async phoneRpc(target, msg, timeoutMs = 65000) {
+  async phoneRpc(target, msg, timeoutMs = 65000, principal = null) {
     const upstream = new Request("https://relay.internal/mcp", { method: "POST", headers: {
       "Content-Type": "application/json", Accept: "application/json, text/event-stream",
     } });
     try {
-      const response = await this.proxy(upstream, target, new TextEncoder().encode(JSON.stringify(msg)), target.relayKey, timeoutMs);
+      const response = await this.proxy(upstream, target, new TextEncoder().encode(JSON.stringify(msg)), target.relayKey, timeoutMs, principal);
       if (response.status !== 200) return null;
       const reply = await response.json();
       if (reply?.jsonrpc !== "2.0" || reply.id !== msg.id) return null;
@@ -323,7 +324,7 @@ export class McpRoute {
     return json(data);
   }
 
-  async proxy(request, route, suppliedBody, delegatedKey, timeoutMs = 65000) {
+  async proxy(request, route, suppliedBody, delegatedKey, timeoutMs = 65000, principal = null) {
     const url = new URL(request.url);
     const target = new URL(route.url);
     target.pathname = url.pathname;
@@ -332,11 +333,12 @@ export class McpRoute {
     const headers = new Headers(request.headers);
     for (const key of ["host", "connection", "content-length", "transfer-encoding",
                        "cf-connecting-ip", "x-forwarded-for", "x-forwarded-host",
-                       "x-forwarded-proto", "cookie"]) headers.delete(key);
+                       "x-forwarded-proto", "cookie", "x-logger-ui-principal"]) headers.delete(key);
     // Forward Authorization to the phone; it independently verifies OAuth.
     // Never cache or follow redirects during OAuth registration/consent.
     try {
       if (delegatedKey) headers.set("Authorization", "Bearer " + delegatedKey);
+      if (delegatedKey && typeof principal === "string" && /^[0-9a-f]{64}$/.test(principal)) headers.set("X-Logger-UI-Principal",principal);
       const body = request.method === "POST" ? (suppliedBody ?? await request.arrayBuffer()) : undefined;
       if (typeof body === "string") headers.set("Content-Type", "application/json");
       if (body?.byteLength > MAX_MCP_BODY) return error(413, "Request too large");

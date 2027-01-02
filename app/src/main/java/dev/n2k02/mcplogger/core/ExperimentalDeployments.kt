@@ -153,6 +153,7 @@ internal object ExperimentalDeployments {
                         recordFailure(c,request,e.message?.takeIf { it in SAFE_REASONS } ?: e.javaClass.simpleName)
                 } finally {
                     if(laneHeld) UiAutomationLane.queue.releaseMaintenance()
+                    else UiAutomationLane.queue.cancelMaintenanceRequest()
                     releaseClaim(); current.value="Idle"
                 }
             }

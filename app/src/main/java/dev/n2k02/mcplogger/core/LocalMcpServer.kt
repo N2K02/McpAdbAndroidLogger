@@ -312,16 +312,19 @@ object LocalMcpServer {
                 // A cached remote tool name cannot bypass a disabled permission.
                 var incidentDelivery:IncidentArchive.Delivery?=null
                 val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
+                // Only a verified device relay can assert the Worker-derived OAuth client identity.
+                val relayUiPrincipal = if (delegated) headers["x-logger-ui-principal"]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } else null
+                val uiPrincipal = if (relayUiPrincipal != null) IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|relay-ui|"+relayUiPrincipal) else incidentPrincipal
                 val result = LocalMcpProtocol.execute(request,
                     uiSessionReader = { name, args ->
                         if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image","run_ui_test")) {
                             val service=UiAutomationService.connected
                             val sid=args.getString("session_id")
                             val pkg=args.getString("package_name")
-                            val valid={ active && clients.isCurrent(generation) && uiSessions.canAct(incidentPrincipal,sid,pkg) }
+                            val valid={ active && clients.isCurrent(generation) && uiSessions.canAct(uiPrincipal,sid,pkg) }
                             if(service==null || !service.available()) JSONObject().put("status","local_authorization_required").put("next","enable_android_accessibility_locally")
                             else try {
-                                uiSessions.withActive(incidentPrincipal,sid,pkg) {
+                                uiSessions.withActive(uiPrincipal,sid,pkg) {
                                     if(!valid()) JSONObject().put("status","session_ended")
                                     else {
                                         val response=when(name) {
@@ -346,11 +349,11 @@ object LocalMcpServer {
                                     when {
                                         service == null || !service.available() -> UiSessionQueue.View("local_authorization_required")
                                         !service.targetAuthorized(pkg) -> UiSessionQueue.View("target_not_authorized")
-                                        else -> uiSessions.request(incidentPrincipal, args.getString("request_id"), pkg)
+                                        else -> uiSessions.request(uiPrincipal, args.getString("request_id"), pkg)
                                     }
                                 }
-                                "get_ui_session_status" -> uiSessions.status(incidentPrincipal, args.getString("session_id"))
-                                "end_ui_session" -> uiSessions.end(incidentPrincipal, args.getString("session_id"))
+                                "get_ui_session_status" -> uiSessions.status(uiPrincipal, args.getString("session_id"))
+                                "end_ui_session" -> uiSessions.end(uiPrincipal, args.getString("session_id"))
                                 else -> throw IllegalArgumentException()
                             }
                             JSONObject().put("status",view.status).put("screen_control_available",UiAutomationService.connected?.available()==true).apply {

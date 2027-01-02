@@ -10,12 +10,14 @@ internal class UiSessionQueue(private val now: () -> Long) {
     data class View(val status: String, val sessionId: String? = null,
         val packageName: String? = null, val position: Int? = null)
     private data class Job(val owner: String, val requestId: String, val pkg: String,
-        val id: String, val queuedAt: Long, var started: Long? = null,
+        val id: String, val queuedAt: Long, val sequence: Long, var started: Long? = null,
         var last: Long = queuedAt, var busy: Boolean = false, var cancelled: Boolean = false)
 
     private val waiting = ArrayDeque<Job>()
     private var active: Job? = null
     private var maintenance = false
+    private var nextSequence = 0L
+    private var maintenanceTicket: Long? = null
 
     private fun expired(j: Job, t: Long): Boolean =
         j.started?.let { t - it >= MAX_SESSION_MS || t - j.last >= IDLE_MS }
@@ -29,14 +31,16 @@ internal class UiSessionQueue(private val now: () -> Long) {
                 if (!it.busy) active = null
             }
         }
-        if (!maintenance && active == null && waiting.isNotEmpty()) {
+        if (!maintenance && active == null && waiting.isNotEmpty() &&
+            (maintenanceTicket == null || waiting.first().sequence < maintenanceTicket!!)) {
             active = waiting.removeFirst().apply { started = t; last = t }
         }
     }
 
     private fun view(j: Job): View = if (j === active)
         View(if (j.cancelled) "ending" else "active", j.id, j.pkg, 0)
-    else View("queued", j.id, j.pkg, waiting.indexOf(j) + 1)
+    else View("queued", j.id, j.pkg, waiting.indexOf(j) + 1 +
+        if (maintenanceTicket?.let { it < j.sequence } == true) 1 else 0)
 
     @Synchronized fun request(owner: String, requestId: String, pkg: String): View {
         val t = now()
@@ -48,7 +52,7 @@ internal class UiSessionQueue(private val now: () -> Long) {
             return view(previous)
         }
         if (waiting.size >= MAX_WAITING) return View("queue_full")
-        val job = Job(owner, requestId, pkg, UUID.randomUUID().toString(), t)
+        val job = Job(owner, requestId, pkg, UUID.randomUUID().toString(), t, nextSequence++)
         waiting.addLast(job)
         advance(t)
         return view(job)
@@ -107,13 +111,21 @@ internal class UiSessionQueue(private val now: () -> Long) {
     }
 
     @Synchronized fun tryMaintenance(): Boolean {
+        if (maintenance) return false
+        if (maintenanceTicket == null) maintenanceTicket = nextSequence++
         advance(now())
-        if (maintenance || active != null || waiting.isNotEmpty()) return false
+        if (active != null || waiting.firstOrNull()?.let { it.sequence < maintenanceTicket!! } == true) return false
+        maintenanceTicket = null
         maintenance = true
         return true
     }
     @Synchronized fun releaseMaintenance() {
         maintenance = false
+        maintenanceTicket = null
+        advance(now())
+    }
+    @Synchronized fun cancelMaintenanceRequest() {
+        maintenanceTicket = null
         advance(now())
     }
     @Synchronized fun canAct(owner: String, id: String, pkg: String): Boolean {

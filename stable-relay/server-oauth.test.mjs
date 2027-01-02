@@ -178,6 +178,7 @@ test("same OAuth token reaches only the named phone and is not sent to either ph
   const hits = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     hits.push([url.hostname, options.headers.get("Authorization")]);
+    assert.match(options.headers.get("X-Logger-UI-Principal") || "", /^[0-9a-f]{64}$/);
     const msg = JSON.parse(new TextDecoder().decode(options.body));
     assert.equal(msg.params.arguments.device_id, url.hostname.startsWith("pixel") ? idA : idB);
     return Response.json({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify({device_id: msg.params.arguments.device_id}) }] } });
