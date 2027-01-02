@@ -42,7 +42,7 @@ internal class IncidentArchive(
     data class Delivery(val id:String,val digest:String,val hash:String,val principal:String)
     data class Read(val body:JSONObject,val delivery:Delivery?)
     private val fields=setOf("id","kind","event_at_ms","captured_at_ms","signature","package_name","app_attribution",
-        "app_frames","cause_classes","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
+        "app_frames","cause_classes","native_frames","capture_context","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
     private val healthFields=setOf("app_cpu_percent_sum","app_pss_kib","device_available_ram_kib","device_swap_used_kib",
         "device_psi_memory_some_window_percent","device_psi_memory_full_window_percent",
         "device_psi_cpu_some_window_percent","device_psi_cpu_full_window_percent",
@@ -63,14 +63,23 @@ internal class IncidentArchive(
         })return false
         if(!report.isNull("package_name")&&!report.optString("package_name").matches(Regex("[A-Za-z][A-Za-z0-9_.]{1,119}")))return false
         val frames=report.optJSONArray("app_frames")
-        if(report.has("app_frames")&&(frames==null||frames.length()>3||(0 until frames.length()).any{
+        if(report.has("app_frames")&&(frames==null||frames.length()>12||(0 until frames.length()).any{
             !frames.optString(it).matches(Regex("[A-Za-z_$][A-Za-z0-9_$.]{1,150}:[0-9]{1,6}"))
+        }))return false
+        val native=report.optJSONArray("native_frames")
+        if(report.has("native_frames")&&(native==null||native.length()>12||(0 until native.length()).any{
+            !native.optString(it).matches(Regex("[A-Za-z0-9_.+-]{1,80}\\.so@[0-9a-f]{4,16}"))
+        }))return false
+        val capture=report.optJSONObject("capture_context")
+        val captureKeys=setOf("sampled_at_ms","android_sdk","app_version_code_at_capture","available_ram_kib","battery_percent","thermal_status")
+        if(report.has("capture_context")&&(capture==null||!capture.keys().asSequence().all{key->
+            key in captureKeys && (capture.opt(key) as? Number)?.toLong()?.let{it>=0}==true
         }))return false
         val causes=report.optJSONArray("cause_classes")
         if(report.has("cause_classes")&&(causes==null||causes.length()>8||(0 until causes.length()).any{
             !causes.optString(it).matches(Regex("[A-Za-z_$][A-Za-z0-9_$.]{1,119}"))
         }))return false
-        if(report.has("app_attribution")&&report.optString("app_attribution") !in setOf("unknown","system_anr_mentions_installed_package","process_line_matches_uid","unique_uid"))return false
+        if(report.has("app_attribution")&&report.optString("app_attribution") !in setOf("unknown","system_anr_mentions_installed_package","process_line_matches_uid","unique_uid","debugger_pid_uid_matches_package"))return false
         if(report.has("coverage")&&report.optString("coverage") !in setOf(
             "Bounded retained Logcat; missing evidence may be overwritten or unavailable",
             "Sequential short snapshots and cumulative Android estimates; null means unavailable.",
@@ -171,10 +180,11 @@ internal class IncidentArchive(
                     if(oldPkg==null&&newPkg!=null){
                         next.put("package_name",newPkg).put("app_attribution",report.optString("app_attribution"))
                     }
-                    for(key in listOf("app_frames","cause_classes")){
+                    for(key in listOf("app_frames","cause_classes","native_frames")){
                         val incoming=report.optJSONArray(key)
                         if(incoming!=null&&incoming.length()>(old.optJSONArray(key)?.length()?:0))next.put(key,incoming)
                     }
+                    if(!old.has("capture_context")&&report.has("capture_context"))next.put("capture_context",report.optJSONObject("capture_context"))
                     if(old.optString("signature")=="fatal_exception_class_unavailable"&&
                         report.optString("signature")!="fatal_exception_class_unavailable")next.put("signature",report.getString("signature"))
                     if(contentDigest(next)!=contentDigest(old)&&validReport(next)&&next.toString().toByteArray().size<=4096){

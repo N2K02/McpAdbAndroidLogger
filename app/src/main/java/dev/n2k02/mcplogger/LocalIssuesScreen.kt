@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.n2k02.mcplogger.core.IncidentArchive
+import dev.n2k02.mcplogger.core.IncidentPresentation
 import dev.n2k02.mcplogger.core.IncidentArchiveDevice
 import dev.n2k02.mcplogger.core.MonitorState
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,7 @@ import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
-private enum class IssueFilter(val title:String) { ALL("All"), UNREAD("Unread"), READ("AI read"), PENDING("Pending deletion") }
+private enum class IssueFilter(val title:String) { ALL("All"), UNREAD("Unread"), READ("AI read"), PENDING("Reviewed") }
 
 private fun JSONObject.issueFilter():IssueFilter = when {
     optString("status")=="pending_deletion" -> IssueFilter.PENDING
@@ -64,9 +65,9 @@ private fun timeLabel(value:Long):String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(value))
 
 private fun deletionLabel(due:Long,now:Long):String {
-    if(due<=now)return "Eligibility time reached · cleanup may be deferred"
+    if(due<=now)return "Ready for cleanup"
     val hours=(due-now-1)/3_600_000+1
-    return if(hours>=24) "${hours/24}d ${hours%24}h until eligible" else "$hours h until eligible"
+    return if(hours>=24) "Cleanup in ${hours/24}d ${hours%24}h" else "Cleanup in $hours h"
 }
 
 private data class IssueOverview(val value:JSONObject?=null,val failed:Boolean=false)
@@ -205,10 +206,10 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                 Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Incident overview",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
-                            Text(if(automatic&&serviceActive)"Local checks enabled · service running"
-                                else if(automatic)"Checks enabled · service stopped"
-                                else if(enabled)"Manual evidence only" else "Incident capture disabled",
+                            Text("Saved issues",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+                            Text(if(automatic&&serviceActive)"Monitoring on"
+                                else if(automatic)"Monitoring paused"
+                                else if(enabled)"Manual checks only" else "Monitoring off",
                                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick={refresh++}){Icon(Icons.Rounded.Refresh,"Refresh local issues")}
@@ -238,7 +239,7 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                         modifier=Modifier.align(Alignment.End)){
                         Icon(Icons.Rounded.Settings,null,Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Monitoring controls")
+                        Text("Monitoring settings")
                         Icon(if(controlsExpanded)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null)
                     }
                     AnimatedVisibility(controlsExpanded){
@@ -247,14 +248,14 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Column(Modifier.weight(1f)){
                                     Text("Save private incident reports",style=MaterialTheme.typography.bodyMedium)
-                                    Text("Structured evidence only",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Keep reports on this phone",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(checked=enabled,onCheckedChange={IncidentArchiveDevice.setEnabled(app,it)})
                             }
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Column(Modifier.weight(1f)){
                                     Text("Automatic local checks",style=MaterialTheme.typography.bodyMedium)
-                                    Text("Crashes, ANRs, thermal and health anomalies",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Check for crashes, freezes and device issues",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(checked=automatic,enabled=enabled,onCheckedChange={IncidentArchiveDevice.setPeriodic(app,it)})
                             }
@@ -280,7 +281,7 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                     verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Inbox,null,Modifier.size(40.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(if(filter==IssueFilter.ALL)"No saved issues" else "No matching issues",style=MaterialTheme.typography.titleMedium)
-                    Text("Reports appear when local evidence is captured. Empty does not prove the device is issue-free.",
+                    Text("No issues have been recorded.",
                         style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -292,7 +293,7 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                 onDelete={if(!deleting)deleteTarget=DeleteTarget(id,row.issueTitle(),row.optLong("event_at_ms"))},deleteEnabled=!deleting)
         }
         item(key="privacy"){
-            Text("Opening a report here does not mark it as AI-read. Only a successfully delivered, authenticated review can start the 72-hour grace period for automatic cleanup. You can also manually delete one report after confirming. Cleanup may be delayed while Android is unavailable. No automatic upload.",
+            Text("Private on-device reports. Reviewed reports are eligible for cleanup after 72 hours.",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -303,6 +304,12 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
     onToggle:()->Unit,onDelete:()->Unit,deleteEnabled:Boolean){
     val context=LocalContext.current
     val status=row.issueFilter()
+    var technical by rememberSaveable(row.getString("id")) { mutableStateOf(false) }
+    val pkg=row.optString("package_name").takeUnless { it.isBlank() || it=="null" }
+    val appName=remember(pkg) { pkg?.let { name -> runCatching {
+        val info=context.packageManager.getApplicationInfo(name,0)
+        context.packageManager.getApplicationLabel(info).toString()
+    }.getOrDefault(name) } }
     val colors=MaterialTheme.colorScheme
     val container=when(status){
         IssueFilter.UNREAD -> colors.errorContainer
@@ -327,62 +334,39 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
                 }
                 Column(Modifier.weight(1f)){
                     Text(row.issueTitle(),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                    Text(if(row.optString("source")=="opt_in_local_thermal")"Device thermal event" else if(row.optString("source")=="opt_in_local_health")"Device-level observation" else if(row.isNull("package_name"))"App attribution unavailable" else row.optString("package_name"),
+                    Text(if(row.optString("source")=="opt_in_local_thermal")"Device thermal event" else if(row.optString("source")=="opt_in_local_health")"Device-level observation" else appName ?: "App not identified",
                         style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis,
                         color=colors.onSurfaceVariant)
                 }
                 Icon(if(expanded)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    if(expanded)"Collapse evidence" else "Expand evidence")
+                    if(expanded)"Hide details" else "Show details")
             }
-            Text(row.optString("signature"),style=MaterialTheme.typography.bodyMedium,
-                maxLines=if(expanded)Int.MAX_VALUE else 2,overflow=TextOverflow.Ellipsis)
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Surface(shape=RoundedCornerShape(50),color=container){
-                    Text(when(status){IssueFilter.UNREAD->"Unread";IssueFilter.READ->"AI read · awaiting review";else->"Marked for deletion"},
+                    Text(when(status){IssueFilter.UNREAD->"Unread";IssueFilter.READ->"AI read";else->"Reviewed"},
                         Modifier.padding(horizontal=10.dp,vertical=5.dp),color=onContainer,
                         style=MaterialTheme.typography.labelSmall)
                 }
+                Text(timeLabel(row.optLong("event_at_ms")),modifier=Modifier.weight(1f),
+                    style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
-            Text(timeLabel(row.optLong("event_at_ms")),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             if(status==IssueFilter.PENDING)Text(deletionLabel(row.optLong("delete_eligible_at_ms"),now),
                 style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
-            TextButton(onClick=onDelete,enabled=deleteEnabled,
-                modifier=Modifier.align(Alignment.End).heightIn(min=48.dp),
-                colors=ButtonDefaults.textButtonColors(contentColor=colors.error)) {
-                Icon(Icons.Rounded.DeleteOutline,contentDescription=null,Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Delete report")
-            }
             AnimatedVisibility(expanded){
                 val detail by produceState<JSONObject?>(null,row.getString("id"),revision){
                     value=withContext(Dispatchers.IO){runCatching{archive.localDetail(row.getString("id"))}.getOrNull()}
                 }
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                     HorizontalDivider()
-                    Text("Review timeline",style=MaterialTheme.typography.titleSmall)
-                    Text("Captured: "+timeLabel(row.optLong("captured_at_ms")),style=MaterialTheme.typography.bodySmall)
-                    Text(if(row.isNull("read_at_ms"))"AI has not received this report" else "AI received: "+timeLabel(row.optLong("read_at_ms")),
-                        style=MaterialTheme.typography.bodySmall)
-                    if(!row.isNull("reviewed_at_ms"))Text("Marked: "+timeLabel(row.optLong("reviewed_at_ms")),style=MaterialTheme.typography.bodySmall)
-                    if(!row.isNull("delete_eligible_at_ms"))Text("Eligible after: "+timeLabel(row.optLong("delete_eligible_at_ms")),style=MaterialTheme.typography.bodySmall)
                     val evidence=detail?.optJSONObject("evidence")
+                    Text(IncidentPresentation.summary(row.optString("kind"),row.optString("signature")),
+                        style=MaterialTheme.typography.bodyMedium)
                     if(evidence!=null){
-                        Text("Evidence",style=MaterialTheme.typography.titleSmall)
-                        evidence.optString("cause_note").takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall)}
-                        val frames=evidence.optJSONArray("app_frames")
-                        for(i in 0 until (frames?.length()?:0)){
-                            Text(frames!!.optString(i),style=MaterialTheme.typography.bodySmall)
-                        }
-                        evidence.optJSONObject("health")?.let{health->
-                            for(key in health.keys().asSequence().sorted()){
-                                Text(key.replace('_',' ')+": "+if(health.isNull(key))"Unavailable" else health.optString(key),
-                                    style=MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        evidence.optString("coverage").takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)}
-                    }else Text("Evidence loading or no longer available",style=MaterialTheme.typography.bodySmall)
+                        Text(IncidentPresentation.evidenceLabel(evidence),
+                            style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    }else Text("Report details unavailable",style=MaterialTheme.typography.bodySmall)
                     if(evidence!=null&&status!=IssueFilter.PENDING){
-                        TextButton(onClick={
+                        Button(modifier=Modifier.fillMaxWidth(),onClick={
                             val manager=context.getSystemService(ClipboardManager::class.java)
                             if(manager!=null){
                                 val request="Investigate my saved McpAdbAndroidLogger incident "+row.getString("id")+
@@ -399,10 +383,51 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
                         }){
                             Icon(Icons.Rounded.ContentCopy,null,Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Copy AI request")
+                            Text("Copy AI investigation request")
                         }
-                        Text("Paste into ChatGPT to request investigation. No evidence is uploaded by this button.",
-                            style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                        Text("Paste into ChatGPT to investigate.",style=MaterialTheme.typography.bodySmall,
+                            color=colors.onSurfaceVariant)
+                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+                        verticalAlignment=Alignment.CenterVertically){
+                        TextButton(onClick={technical=!technical}){
+                            Text(if(technical)"Hide technical details" else "Technical details")
+                            Icon(if(technical)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null)
+                        }
+                        IconButton(onClick=onDelete,enabled=deleteEnabled){
+                            Icon(Icons.Rounded.DeleteOutline,"Delete report",tint=colors.error)
+                        }
+                    }
+                    AnimatedVisibility(technical){
+                        Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            HorizontalDivider()
+                            Text("Captured: "+timeLabel(row.optLong("captured_at_ms")),style=MaterialTheme.typography.bodySmall)
+                            Text(if(row.isNull("read_at_ms"))"Not read by AI" else "AI read: "+timeLabel(row.optLong("read_at_ms")),
+                                style=MaterialTheme.typography.bodySmall)
+                            if(!row.isNull("reviewed_at_ms"))Text("Reviewed: "+timeLabel(row.optLong("reviewed_at_ms")),style=MaterialTheme.typography.bodySmall)
+                            if(!row.isNull("delete_eligible_at_ms"))Text("Cleanup eligible: "+timeLabel(row.optLong("delete_eligible_at_ms")),style=MaterialTheme.typography.bodySmall)
+                            pkg?.let{Text(it,style=MaterialTheme.typography.bodySmall)}
+                            Text(row.optString("signature"),style=MaterialTheme.typography.bodySmall)
+                            evidence?.let{data->
+                                for(key in listOf("cause_classes","app_frames","native_frames")){
+                                    val array=data.optJSONArray(key)
+                                    if(array!=null&&array.length()>0){
+                                        Text(when(key){"cause_classes"->"Exceptions";"app_frames"->"App stack";else->"Native stack"},style=MaterialTheme.typography.titleSmall)
+                                        for(n in 0 until array.length())Text(array.optString(n),style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                for(section in listOf("capture_context","health")){
+                                    data.optJSONObject(section)?.let{metrics->
+                                        for(key in metrics.keys().asSequence().sorted()){
+                                            if(!metrics.isNull(key))Text(key.replace('_',' ')+": "+metrics.optString(key),
+                                                style=MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                                Text("Related entries: "+data.optInt("matched_context_rows"),style=MaterialTheme.typography.bodySmall)
+                                Text(data.optString("coverage"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }

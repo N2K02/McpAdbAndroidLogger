@@ -84,8 +84,10 @@ internal object IncidentEvidence {
                 }.toList()
             val declared=context.firstNotNullOfOrNull{r->process.matchEntire(r.message.take(250))?.let{
                 if(r.tag=="AndroidRuntime"&&it.groupValues[2]==e.pid)it.groupValues[1] else null}}
+            val debugger=if(kind=="native_crash")NativeIncidentEvidence.extract(rows,e,identity) else null
+            val nativePackage=verifiedPackage(debugger?.process,uids,identity)
             val pkg=if(kind=="anr")verifiedPackage((anr.find(msg)?:anrEvent.find(msg))?.groupValues?.get(1),uids,identity,true)
-                else verifiedPackage(declared,uids,identity) ?: uniquePackage(identity,uids)
+                else nativePackage ?: verifiedPackage(declared,uids,identity) ?: uniquePackage(identity,uids)
             val classes=if(kind=="java_crash")context.filter{it.tag=="AndroidRuntime"}.mapNotNull{r->
                 safeClass(throwable.find(r.message.take(300))?.groupValues?.get(1),pkg)}.distinct().take(8) else emptyList()
             val exception=classes.firstOrNull()
@@ -103,15 +105,16 @@ internal object IncidentEvidence {
                 if(m!=null&&method!=null&&SensitiveLogRedactor.redact(method)==method&&
                     (normal!=null&&method.startsWith(pkg+".")||obfuscated!=null&&obfuscated.groupValues[2]==pkg))
                     method+":"+m.groupValues[3] else null
-                }.distinct().take(3) else emptyList()
+                }.distinct().take(12) else emptyList()
             val id=digest("$kind|${e.epochMillis}|${identity}|${e.pid}")
             // Event marker identity, not raw log lines or hash of secret text.
             if(kind=="anr"&&pkg!=null&&found.any{it.optString("kind")=="anr"&&it.optString("package_name")==pkg&&
                 kotlin.math.abs(it.optLong("event_at_ms")-e.epochMillis)<=2_000})continue
             found+=JSONObject().put("id",id).put("kind",kind).put("event_at_ms",e.epochMillis)
                 .put("captured_at_ms",now).put("signature",signature).put("package_name",pkg?:JSONObject.NULL)
-                .put("app_attribution",if(pkg==null)"unknown" else if(kind=="anr")"system_anr_mentions_installed_package" else if(declared!=null&&verifiedPackage(declared,uids,identity)==pkg)"process_line_matches_uid" else "unique_uid")
-                .put("app_frames",org.json.JSONArray(frames)).put("cause_classes",org.json.JSONArray(classes)).put("matched_context_rows",context.size)
+                .put("app_attribution",if(pkg==null)"unknown" else if(kind=="anr")"system_anr_mentions_installed_package" else if(nativePackage!=null)"debugger_pid_uid_matches_package" else if(declared!=null&&verifiedPackage(declared,uids,identity)==pkg)"process_line_matches_uid" else "unique_uid")
+                .put("app_frames",org.json.JSONArray(frames)).put("cause_classes",org.json.JSONArray(classes)).put("matched_context_rows",context.size+(debugger?.rows?:0))
+                .put("native_frames",org.json.JSONArray(debugger?.frames.orEmpty()))
                 .put("source",source).put("coverage", "Bounded retained Logcat; missing evidence may be overwritten or unavailable")
                 .put("cause_note","Observed symptom or exception, not a proven root cause")
         }

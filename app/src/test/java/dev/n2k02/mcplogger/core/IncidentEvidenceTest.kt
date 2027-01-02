@@ -85,6 +85,29 @@ class IncidentEvidenceTest {
         assertEquals(1,triage.getInt("event_count"))
         assertEquals(pkg,triage.getJSONArray("signatures").getJSONObject(0).getString("package_name"))
     }
+    @Test fun nativeDebuggerStackMatchesVictimPidAndUidWithoutPrivatePaths(){
+        val rows=listOf(row(1,"libc","Fatal signal 6 (SIGABRT)"),
+            row(10,"DEBUG","pid: 123, tid: 123, name: worker  >>> com.example.app <<<",pid="900",uid="root"),
+            row(11,"DEBUG","uid: 10100",pid="900",uid="root"),
+            row(12,"DEBUG","    #00 pc 0000000000012345 /data/private/libexample.so (secret text)",pid="900",uid="root"),
+            row(13,"DEBUG","Abort message: secret token",pid="900",uid="root"))
+        val report=IncidentEvidence.collect(rows,mapOf("com.example.app" to "10100"),t+20,"synthetic_fixture").single()
+        assertEquals("debugger_pid_uid_matches_package",report.getString("app_attribution"))
+        assertEquals("libexample.so@0000000000012345",report.getJSONArray("native_frames").getString(0))
+        assertFalse(report.toString().contains("private"));assertFalse(report.toString().contains("secret"))
+        val bad=rows.map{if(it.message=="uid: 10100")row(11,"DEBUG","uid: 10101",pid="900",uid="root") else it}
+        assertEquals(0,IncidentEvidence.collect(bad,mapOf("com.example.app" to "10100"),t+20,"synthetic_fixture").single().getJSONArray("native_frames").length())
+        var journal:String?=null
+        val archive=IncidentArchive({journal},{journal=it},{IncidentClock(t+20,100,1)})
+        assertEquals(1,archive.append(listOf(report)))
+    }
+    @Test fun plainLanguageNeverClaimsAProvenCause(){
+        val report=JSONObject().put("kind","native_crash").put("package_name",JSONObject.NULL)
+        assertEquals("Limited evidence · app not identified",IncidentPresentation.evidenceLabel(report))
+        assertEquals("A low-level component stopped unexpectedly.",IncidentPresentation.summary("native_crash","signal_6"))
+        report.put("package_name","com.example.app").put("native_frames",JSONArray(listOf("libexample.so@1234")))
+        assertEquals("App and diagnostic stack saved",IncidentPresentation.evidenceLabel(report))
+    }
     @Test fun healthOnlySelectedUidNoOtherAppOrRawSecrets(){
         val power=JSONArray().put(JSONObject().put("uid",10100).put("estimated_mah_since_charge",3.5).put("package_or_uid","com.example.app"))
             .put(JSONObject().put("uid",10500).put("estimated_mah_since_charge",42).put("package_or_uid","private.other.app"))
