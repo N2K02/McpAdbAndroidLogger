@@ -7,7 +7,7 @@
 - Improved: Error details use a neutral panel instead of a large colored warning background.
 - Improved: Status icons keep meaningful system accents while the text uses readable theme-matched colors.
 
-- Added: Authorized component observations and semantic actions with single-use snapshots, structured AI feedback and FIFO coordination with APK deployments.
+- Added: Authorized component observations, semantic actions, app launch, window-only image feedback and automatic post-install UI smoke checks in a shared FIFO lane.
 
 ## Stable
 - Added: Delete a single saved local issue with confirmation, without clearing Android Logcat or other reports.

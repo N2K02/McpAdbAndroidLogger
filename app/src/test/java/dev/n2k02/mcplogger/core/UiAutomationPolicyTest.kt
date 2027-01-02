@@ -13,6 +13,20 @@ class UiAutomationPolicyTest {
         assertFalse(UiAutomationPolicy.node("0;input"))
         assertTrue(UiAutomationPolicy.node("0.1.2"))
     }
+    @Test fun inputIsBoundedAndNoControlCharacters() {
+        assertTrue(UiAutomationPolicy.testText("Synthetic search"))
+        assertFalse(UiAutomationPolicy.testText(" "))
+        assertFalse(UiAutomationPolicy.testText("a".repeat(121)))
+        assertFalse(UiAutomationPolicy.testText("one\ntwo"))
+    }
+    @Test fun screenshotContentIsSeparateFromMetadata() {
+        val result=LocalMcpProtocol.uiImageResult(org.json.JSONObject().put("status","observed"),"YWJj")
+        val content=result.getJSONArray("content")
+        assertEquals("text",content.getJSONObject(0).getString("type"))
+        assertEquals("image",content.getJSONObject(1).getString("type"))
+        assertEquals("image/jpeg",content.getJSONObject(1).getString("mimeType"))
+        assertEquals(1,LocalMcpProtocol.uiImageResult(org.json.JSONObject(),"a".repeat(400001)).getJSONArray("content").length())
+    }
     @Test fun snapshotIsSingleUseFreshAndSessionBound() {
         val proof=UiObservationProof()
         val id=proof.issue("a","screen1",10)

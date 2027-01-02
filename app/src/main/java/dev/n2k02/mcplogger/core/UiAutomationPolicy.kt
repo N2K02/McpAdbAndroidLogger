@@ -1,7 +1,8 @@
 package dev.n2k02.mcplogger.core
 
 internal object UiAutomationPolicy {
-    val actions = setOf("click", "long_click", "scroll_forward", "scroll_backward")
+    val actions = setOf("click", "long_click", "scroll_forward", "scroll_backward", "set_text")
+    fun testText(s: String) = s.length in 1..120 && s.isNotBlank() && s.none { it.isISOControl() }
     fun uuid(s: String) = s.matches(Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))
     fun node(s: String) = s.length in 1..120 && s.matches(Regex("0(?:\\.[0-9]{1,3}){0,24}"))
     fun permitted(pkg: String, sameSigner: Boolean, system: Boolean, logger: String) =

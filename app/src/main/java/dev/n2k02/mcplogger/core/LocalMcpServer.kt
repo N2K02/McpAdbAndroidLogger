@@ -314,7 +314,7 @@ object LocalMcpServer {
                 val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
                 val result = LocalMcpProtocol.execute(request,
                     uiSessionReader = { name, args ->
-                        if (name == "observe_ui" || name == "perform_ui_action") {
+                        if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image")) {
                             val service=UiAutomationService.connected
                             val sid=args.getString("session_id")
                             val pkg=args.getString("package_name")
@@ -323,8 +323,12 @@ object LocalMcpServer {
                             else try {
                                 uiSessions.withActive(incidentPrincipal,sid,pkg) {
                                     if(!valid()) JSONObject().put("status","session_ended")
-                                    else if(name=="observe_ui") service.observe(sid,pkg)
-                                    else service.act(sid,pkg,args.getString("snapshot_id"),args.getString("node_id"),args.getString("action"),valid)
+                                    else when(name) {
+                                        "observe_ui" -> service.observe(sid,pkg)
+                                        "launch_ui_app" -> service.launch(sid,pkg,valid)
+                                        "capture_ui_image" -> service.image(sid,pkg,valid)
+                                        else -> service.act(sid,pkg,args.getString("snapshot_id"),args.getString("node_id"),args.getString("action"),args.optString("text").takeIf { args.has("text") },valid)
+                                    }
                                 }
                             } catch (_: IllegalStateException) {
                                 JSONObject().put("status","session_not_active_or_busy").put("next","get_ui_session_status")
@@ -347,7 +351,7 @@ object LocalMcpServer {
                             }
                             JSONObject().put("status",view.status).put("screen_control_available",UiAutomationService.connected?.available()==true).apply {
                                 put("semantic_ui_available",UiAutomationService.connected?.available()==true)
-                                put("screenshot_available",false)
+                                put("screenshot_available",android.os.Build.VERSION.SDK_INT>=34 && UiAutomationService.connected?.available()==true)
                                 put("next",when(view.status) { "active" -> "observe_ui"; "queued","ending" -> "get_ui_session_status"; else -> "none" })
                                 if(view.status=="queued" || view.status=="ending") put("retry_after_ms",1500)
                                 if(view.status=="active") put("idle_timeout_ms",UiSessionQueue.IDLE_MS)

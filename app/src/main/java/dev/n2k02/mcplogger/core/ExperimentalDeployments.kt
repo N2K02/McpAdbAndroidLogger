@@ -282,6 +282,13 @@ internal object ExperimentalDeployments {
                         val diagnostics = JSONObject().put("runtime",capture { AppRuntimeDiagnostics.inspect(t.packageName) })
                             .put("cpu",capture { PerformanceDiagnostics.cpu(t.packageName,10) })
                             .put("crashes_anrs",capture { CrashTriageDiagnostics.summarize(LogMonitorService.readOnDemand().filter { it.epochMillis >= row.optLong("installed_at_ms") },t.packageName,uidMap,10) })
+                        // Already holding the exclusive maintenance lane: do not queue a nested session.
+                        val uiSmoke = if (allowed(c,request)) runCatching {
+                            UiAutomationService.connected?.smoke(t.packageName)
+                                ?: JSONObject().put("status","skipped").put("reason","local_authorization_required")
+                        }.getOrElse { JSONObject().put("status","unavailable") }
+                        else JSONObject().put("status","skipped").put("reason","authorization_or_device_state")
+                        row.put("ui_smoke",uiSmoke)
                         row.put("diagnostics",diagnostics).put("status","installed_and_sampled")
                     }
                 } else row.put("launch_result","deferred")

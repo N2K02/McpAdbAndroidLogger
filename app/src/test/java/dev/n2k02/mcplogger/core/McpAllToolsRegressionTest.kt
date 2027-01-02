@@ -5,7 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/** All 40 public MCP tools must remain invocable and return valid JSON-RPC. */
+/** All 42 public MCP tools must remain invocable and return valid JSON-RPC. */
 class McpAllToolsRegressionTest {
     private val app = "dev.n2k02.mcplogger"
     private val appTools = setOf("get_app_runtime", "get_app_ops",
@@ -28,7 +28,7 @@ class McpAllToolsRegressionTest {
         if(tool in LocalMcpProtocol.incidentTools){
             args.put("device_id","synthetic-device")
             if(tool=="read_incident_report"||tool=="ack_incident_review")args.put("report_id","a".repeat(64))
-            if(tool=="ack_incident_review")args.put("review_receipt","r".repeat(40))
+            if(tool=="ack_incident_review")args.put("review_receipt","r".repeat(42))
             if(tool=="capture_health_incident")args.put("package_name",app)
         }
         if (tool in LocalMcpProtocol.deploymentTools) {
@@ -40,7 +40,7 @@ class McpAllToolsRegressionTest {
             if (tool == "queue_ui_session") args.put("request_id", "synthetic-request-01").put("package_name", app)
             else {
                 args.put("session_id","aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-                if(tool=="observe_ui" || tool=="perform_ui_action") args.put("package_name",app)
+                if(tool in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image")) args.put("package_name",app)
                 if(tool=="perform_ui_action") args.put("snapshot_id","bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").put("node_id","0.1").put("action","click")
             }
         }
@@ -54,8 +54,8 @@ class McpAllToolsRegressionTest {
 
     @Test fun allAdvertisedToolsHaveDispatchCoverage() {
         val catalog = LocalMcpProtocol.builtInToolNames()
-        assertEquals(40, catalog.size)
-        assertEquals(40, catalog.distinct().size)
+        assertEquals(42, catalog.size)
+        assertEquals(42, catalog.distinct().size)
         catalog.forEach { tool ->
             val result = LocalMcpProtocol.execute(request(tool),
                 logsReader = { emptyList() },

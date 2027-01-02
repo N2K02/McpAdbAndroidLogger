@@ -72,7 +72,7 @@ class LocalMcpProtocolTest {
             .getJSONArray("content").getJSONObject(0).getString("text"))
         assertEquals(LocalMcpProtocol.CATALOG_REVISION,
             payload.getString("mcp_catalog_revision"))
-        assertEquals(40, payload.getInt("mcp_tool_count"))
+        assertEquals(42, payload.getInt("mcp_tool_count"))
         val toolNames = payload.getJSONArray("mcp_tool_names")
         val listed = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":2}"""),
@@ -102,7 +102,7 @@ class LocalMcpProtocolTest {
         val reply = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":2}"""))!!
         val list = reply.getJSONObject("result").getJSONArray("tools")
-        assertEquals(40, list.length())
+        assertEquals(42, list.length())
         for (i in 0 until list.length()) {
             val s = list.getJSONObject(i).getJSONArray("securitySchemes").getJSONObject(0)
             assertEquals("oauth2", s.getString("type"))
@@ -149,7 +149,7 @@ class LocalMcpProtocolTest {
         val list = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":7}"""), reader)!!
             .getJSONObject("result").getJSONArray("tools")
-        assertEquals(40, list.length())
+        assertEquals(42, list.length())
         assertFalse((0 until list.length()).any {
             list.getJSONObject(it).getString("name") == "get_mcp_audits"
         })
