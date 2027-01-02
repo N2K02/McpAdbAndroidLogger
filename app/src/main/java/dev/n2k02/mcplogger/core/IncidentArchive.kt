@@ -35,15 +35,18 @@ internal class IncidentArchive(
     }
     private val revision=MutableStateFlow(0L)
     val updates=revision.asStateFlow()
-    private data class Record(val report:JSONObject,var marked:IncidentClock?=null,
+    private data class Record(var report:JSONObject,var marked:IncidentClock?=null,
         var receiptHash:String?=null,var principalHash:String?=null,var deliveredAt:Long?=null)
     private data class State(val records:MutableList<Record> = mutableListOf(),
         val retired:LinkedHashMap<String,Long> = linkedMapOf(),var cutoff:Long=0,var drops:Long=0)
     data class Delivery(val id:String,val digest:String,val hash:String,val principal:String)
     data class Read(val body:JSONObject,val delivery:Delivery?)
     private val fields=setOf("id","kind","event_at_ms","captured_at_ms","signature","package_name","app_attribution",
-        "app_frames","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
+        "app_frames","cause_classes","native_frames","capture_context","related_logs","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
     private val healthFields=setOf("app_cpu_percent_sum","app_pss_kib","device_available_ram_kib","device_swap_used_kib",
+        "device_psi_memory_some_window_percent","device_psi_memory_full_window_percent",
+        "device_psi_cpu_some_window_percent","device_psi_cpu_full_window_percent",
+        "device_psi_io_some_window_percent","device_psi_io_full_window_percent",
         "battery_level_percent","battery_temperature_c","thermal_status_code","on_battery_ms_since_charge",
         "screen_off_ms_since_charge","statistics_started_at","app_estimated_mah_since_charge","app_cpu_ms_since_charge","app_battery_attribution",
         "observation_ms","battery_drop_percent","battery_percent_per_hour","device_cpu_busy_percent",
@@ -60,10 +63,29 @@ internal class IncidentArchive(
         })return false
         if(!report.isNull("package_name")&&!report.optString("package_name").matches(Regex("[A-Za-z][A-Za-z0-9_.]{1,119}")))return false
         val frames=report.optJSONArray("app_frames")
-        if(report.has("app_frames")&&(frames==null||frames.length()>3||(0 until frames.length()).any{
+        if(report.has("app_frames")&&(frames==null||frames.length()>12||(0 until frames.length()).any{
             !frames.optString(it).matches(Regex("[A-Za-z_$][A-Za-z0-9_$.]{1,150}:[0-9]{1,6}"))
         }))return false
-        if(report.has("app_attribution")&&report.optString("app_attribution") !in setOf("unknown","system_anr_mentions_installed_package","process_line_matches_uid","unique_uid"))return false
+        val native=report.optJSONArray("native_frames")
+        if(report.has("native_frames")&&(native==null||native.length()>12||(0 until native.length()).any{
+            !native.optString(it).matches(Regex("[A-Za-z0-9_.+-]{1,80}\\.so@[0-9a-f]{4,16}"))
+        }))return false
+        val related=report.optJSONObject("related_logs")
+        val relatedKeys=setOf("before_rows","after_rows","before_warning_or_error_rows","after_warning_or_error_rows")
+        if(report.has("related_logs")&&(related==null||related.keys().asSequence().toSet()!=relatedKeys||
+            !relatedKeys.all{key->(related.opt(key) as? Number)?.toLong()?.let{it in 0..2000}==true}||
+            related.optInt("before_warning_or_error_rows")>related.optInt("before_rows")||
+            related.optInt("after_warning_or_error_rows")>related.optInt("after_rows")))return false
+        val capture=report.optJSONObject("capture_context")
+        val captureKeys=setOf("sampled_at_ms","android_sdk","app_version_code_at_capture","available_ram_kib","battery_percent","thermal_status")
+        if(report.has("capture_context")&&(capture==null||!capture.keys().asSequence().all{key->
+            key in captureKeys && (capture.opt(key) as? Number)?.toLong()?.let{it>=0}==true
+        }))return false
+        val causes=report.optJSONArray("cause_classes")
+        if(report.has("cause_classes")&&(causes==null||causes.length()>8||(0 until causes.length()).any{
+            !causes.optString(it).matches(Regex("[A-Za-z_$][A-Za-z0-9_$.]{1,119}"))
+        }))return false
+        if(report.has("app_attribution")&&report.optString("app_attribution") !in setOf("unknown","system_anr_mentions_installed_package","process_line_matches_uid","unique_uid","debugger_pid_uid_matches_package"))return false
         if(report.has("coverage")&&report.optString("coverage") !in setOf(
             "Bounded retained Logcat; missing evidence may be overwritten or unavailable",
             "Sequential short snapshots and cumulative Android estimates; null means unavailable.",
@@ -114,7 +136,22 @@ internal class IncidentArchive(
         else->value.toString()
     }
     private fun contentDigest(report:JSONObject)=IncidentEvidence.digest(canonical(report))
-    private fun persist(s:State){ val text=encoded(s);check(text.toByteArray().size<=MAX_BYTES);save(text);revision.value++ }
+    private fun persist(s:State, verifyReadback:Boolean=false){
+        val text=encoded(s)
+        check(text.toByteArray().size<=MAX_BYTES)
+        save(text)
+        // Local permanent deletion must not report success if the atomic
+        // writer failed silently or the durable archive cannot be read back.
+        if(verifyReadback)check(load()==text){"Incident archive write not confirmed"}
+        revision.value++
+    }
+    private fun retire(s:State,records:List<Record>){
+        records.forEach{r->s.retired[r.report.getString("id")]=r.report.getLong("event_at_ms")}
+        s.records.removeAll(records.toSet())
+        while(s.retired.size>MAX_RETIRED){
+            val first=s.retired.entries.first();s.cutoff=maxOf(s.cutoff,first.value);s.retired.remove(first.key)
+        }
+    }
     private fun prune(s:State,now:IncidentClock):Boolean {
         val marked=s.records.filter{it.marked!=null}
         if(marked.isEmpty())return false
@@ -127,20 +164,47 @@ internal class IncidentArchive(
             managed&&(native?.get(i)?:1)==1
         }
         if(due.isEmpty())return false
-        due.forEach{r->s.retired[r.report.getString("id")]=r.report.getLong("event_at_ms")}
-        s.records.removeAll(due.toSet())
-        while(s.retired.size>MAX_RETIRED){
-            val first=s.retired.entries.first();s.cutoff=maxOf(s.cutoff,first.value);s.retired.remove(first.key)
-        }
+        retire(s,due)
         return true
     }
     @Synchronized fun cleanup(){ val s=readState();if(prune(s,clock()))persist(s) }
-    @Synchronized fun append(reports:List<JSONObject>):Int{
+    @Synchronized fun append(reports:List<JSONObject>,minNewEventAt:Long=0):Int{
         val now=clock();val s=readState();var changed=prune(s,now);var added=0
         for(report in reports.take(40)){
             val id=report.optString("id");val event=report.optLong("event_at_ms",-1)
             if(!validReport(report)||event<=s.cutoff||event<0||event>now.wall||report.toString().toByteArray().size>4096)continue
-            if(id in s.retired || s.records.any{r->r.report.getString("id")==id})continue
+            if(id in s.retired)continue
+            val existing=s.records.firstOrNull{it.report.getString("id")==id}
+            if(existing!=null){
+                // Preserve reviewed records and invalidate receipts only when evidence improves.
+                val old=existing.report
+                val oldPkg=old.optString("package_name","").takeUnless{it=="null"||it.isBlank()}
+                val newPkg=report.optString("package_name","").takeUnless{it=="null"||it.isBlank()}
+                if(existing.marked==null&&old.optString("kind")==report.optString("kind")&&
+                    old.optLong("event_at_ms")==event&&(oldPkg==null||oldPkg==newPkg)){
+                    val next=JSONObject(old.toString())
+                    if(oldPkg==null&&newPkg!=null){
+                        next.put("package_name",newPkg).put("app_attribution",report.optString("app_attribution"))
+                    }
+                    for(key in listOf("app_frames","cause_classes","native_frames")){
+                        val incoming=report.optJSONArray(key)
+                        if(incoming!=null&&incoming.length()>(old.optJSONArray(key)?.length()?:0))next.put(key,incoming)
+                    }
+                    val incomingRelated=report.optJSONObject("related_logs")
+                    if(incomingRelated!=null&&!old.has("related_logs"))next.put("related_logs",incomingRelated)
+                    if(!old.has("capture_context")&&report.has("capture_context"))next.put("capture_context",report.optJSONObject("capture_context"))
+                    if(old.optString("signature")=="fatal_exception_class_unavailable"&&
+                        report.optString("signature")!="fatal_exception_class_unavailable")next.put("signature",report.getString("signature"))
+                    if(contentDigest(next)!=contentDigest(old)&&validReport(next)&&next.toString().toByteArray().size<=4096){
+                        next.put("matched_context_rows",maxOf(old.optInt("matched_context_rows"),report.optInt("matched_context_rows")))
+                        existing.report=next
+                        if(encoded(s).toByteArray().size>MAX_BYTES-MUTATION_RESERVE)existing.report=old
+                        else {existing.receiptHash=null;existing.principalHash=null;existing.deliveredAt=null;changed=true}
+                    }
+                }
+                continue
+            }
+            if(event<minNewEventAt)continue
             if(report.optString("kind")=="anr"&&report.optString("package_name").isNotBlank()&&
                 report.optString("package_name")!="null"&&s.records.any{r->
                     r.report.optString("kind")=="anr"&&r.report.optString("package_name")==report.optString("package_name")&&
@@ -189,6 +253,20 @@ internal class IncidentArchive(
         val s=readState();if(prune(s,clock()))persist(s)
         val r=s.records.firstOrNull{it.report.getString("id")==id}?:return null
         return metadata(r).put("evidence",JSONObject(r.report.toString()))
+    }
+    enum class LocalDeleteResult { DELETED, NOT_FOUND }
+    /** Owner-confirmed local UI only. A validated identifier selects exactly one
+     * record in the private archive; no filesystem path or shell operation.
+     * A retired ID keeps an old log event from re-creating this report.
+     * Deliberately do not prune unrelated records or mark a review receipt. */
+    @Synchronized fun localDelete(id:String):LocalDeleteResult {
+        require(idPattern.matches(id))
+        val s=readState()
+        val record=s.records.firstOrNull{it.report.getString("id")==id}
+            ?:return LocalDeleteResult.NOT_FOUND
+        retire(s,listOf(record))
+        persist(s,verifyReadback=true)
+        return LocalDeleteResult.DELETED
     }
     @Synchronized fun read(id:String,principal:String):Read{
         require(idPattern.matches(id)&&idPattern.matches(principal))

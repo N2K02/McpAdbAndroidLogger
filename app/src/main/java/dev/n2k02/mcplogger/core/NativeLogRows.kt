@@ -26,6 +26,27 @@ internal object NativeLogRows {
         }
     }
 
+    @JvmStatic private external fun thermalPeaksNative(rows: LongArray): LongArray?
+    internal fun thermalPeaks(rows: LongArray): LongArray? {
+        if (rows.size !in 2..4096 || rows.size % 2 != 0 || !available) return null
+        return try {
+            thermalPeaksNative(rows)?.takeIf { peaks ->
+                peaks.size == 4 && peaks.all { it == 0L || Double.fromBits(it) in 0.1..180.0 }
+            }
+        } catch (_: LinkageError) { null }
+    }
+
+    @JvmStatic private external fun frameTrendNative(rows: LongArray, budget: Long): Int
+    internal fun frameTrend(rows: LongArray, budget: Long): Int? {
+        if (rows.size != 180 || !available) return null
+        return try {
+            frameTrendNative(rows, budget).takeIf { packed ->
+                packed ushr 24 in 0..1 && (packed and 255) <= 30 &&
+                    (packed ushr 8 and 255) <= 30 && (packed ushr 16 and 255) <= 30
+            }
+        } catch (_: LinkageError) { null }
+    }
+
     @JvmStatic private external fun scan(input: String): IntArray?
     @JvmStatic private external fun incidentDueNative(rows:LongArray,wall:Long,elapsed:Long,boot:Long):IntArray?
     internal fun incidentDue(rows:LongArray,now:IncidentClock):IntArray? {
@@ -44,6 +65,25 @@ internal object NativeLogRows {
     internal fun crashTriage(keys:IntArray,times:LongArray,limit:Int):LongArray? {
         if(times.size>200||keys.size!=times.size*2||limit !in 1..50||!available) return null
         return try { crashTriageNative(keys,times,limit) } catch (_:LinkageError){ null }
+    }
+
+    @JvmStatic private external fun incidentContextNative(keys:IntArray,times:LongArray):IntArray?
+    internal fun incidentContext(keys:IntArray,times:LongArray):IntArray? {
+        if(times.size>2000||keys.size!=times.size*2||!available)return null
+        return try { incidentContextNative(keys,times) } catch (_:LinkageError){null}
+    }
+    internal val incidentContextConfirmed=java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @JvmStatic private external fun batteryAggregateNative(text:String,strict:Int):LongArray?
+    internal fun batteryAggregate(text:String,strict:Boolean):LongArray? {
+        if(text.length>524_288||(strict&&text.length>65_536)||!available)return null
+        return try { batteryAggregateNative(text,if(strict)1 else 0) } catch (_:LinkageError){null}
+    }
+
+    @JvmStatic private external fun pressureReduceNative(rows:LongArray):LongArray?
+    internal fun pressureReduce(rows:LongArray):LongArray? {
+        if(rows.size>400||rows.size%4!=0||!available)return null
+        return try { pressureReduceNative(rows) } catch (_:LinkageError){null}
     }
 
     @JvmStatic private external fun learnNoiseNative(rows:IntArray,shapes:IntArray,today:Int):IntArray?

@@ -13,6 +13,9 @@ val versionNumber = (findProperty("appVersionCode") as String?)?.toIntOrNull()
     ?: appVersion.split(".").let { it[0].toInt() * 10 + it[1].toInt() }
 val rustJniDir = layout.buildDirectory.dir("generated/rustLogJniLibs")
 android {
+    // Only the exact, external automatic-updater notification lint finding.
+    // This host remains manual-only; its manifest intentionally removes POST_NOTIFICATIONS.
+    lint { baseline = file("lint-baseline.xml") }
     ndkVersion = "28.2.13676358"
     // AGP 9.5 sourceSets requires a concrete directory; merge tasks depend
     // explicitly on the native generator below.
@@ -33,6 +36,7 @@ android {
             keepDebugSymbols += "**/libcloudflared.so"
             keepDebugSymbols += "**/libtraceprocessor.so"
             keepDebugSymbols += "**/libadb_frame_scan.so"
+            keepDebugSymbols += "**/libn2k02_updater_metadata.so"
         }
     }
     compileOptions {
@@ -48,9 +52,14 @@ android {
         }
     }
 }
+// Updater and ADB may declare older compatible transitive theme versions.
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:0.1.0-exp-bbf520932885")
+    resolutionStrategy.force("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74")
+}
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
+    implementation("dev.n2k02:theme:0.1.0-exp-bbf520932885") { version { strictly("0.1.0-exp-bbf520932885") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") { version { strictly("0.1.0-exp-11a68d0c2f74") } }
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
     implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
@@ -73,7 +82,7 @@ val verifySharedLibraries = tasks.register("verifySharedLibraries") {
         val found = configurations.getByName("implementation").dependencies
             .filter { it.group == "dev.n2k02" }
             .associate { it.name to it.version }
-        val approved = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
+        val approved = mapOf("theme" to "0.1.0-exp-bbf520932885", "updater" to "0.1.0-exp-11a68d0c2f74", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
         check(found == approved) {
             "Shared N2K02 libraries must be pinned to approved versions: $approved (found $found)"
         }
@@ -183,8 +192,8 @@ val verifyAdbCoreArtifact = tasks.register("verifyAdbCoreArtifact") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach { dependsOn(verifyAdbCoreArtifact) }
 
 // Verified exact immutable Maven artifact; no dynamic or general experimental version exception.
-val verifiedUpdaterVersion = "0.1.0-exp-a75ac468a5bf"
-val verifiedUpdaterChecksum = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+val verifiedUpdaterVersion = "0.1.0-exp-11a68d0c2f74"
+val verifiedUpdaterChecksum = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
 val verifyUpdaterArtifact = tasks.register("verifyUpdaterArtifact") {
     group = "verification"
     doLast {
@@ -228,3 +237,22 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 verifySharedLibraries.configure { dependsOn(verifyUpdaterArtifact, verifyNetworkCoreArtifact) }
+
+// Immutable neutral dashboard theme; validate the actual original AAR as well
+// as the resolved graph verified above, before every Android build.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:theme:0.1.0-exp-bbf520932885@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812") { "Theme AAR checksum mismatch" }
+        logger.lifecycle("Verified exact neutral Theme AAR digest $sha")
+    }
+}
+verifySharedLibraries.configure { dependsOn(verifyDashboardThemeArtifact) }

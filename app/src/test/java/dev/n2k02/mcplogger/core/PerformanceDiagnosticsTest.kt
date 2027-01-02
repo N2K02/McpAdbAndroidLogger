@@ -39,6 +39,15 @@ class PerformanceDiagnosticsTest {
             PerformanceDiagnostics.parseCpu(raw, limit = 1).getJSONArray("processes").length())
     }
 
+    @Test fun trendNeverCombinesWindowsAndRejectsInvalidTimestamps() {
+        val header = "Flags,IntendedVsync,FrameCompleted\n"
+        val half = (1L..45L).joinToString("\n") { "0,${it * 20_000_000},${it * 20_000_000 + 10_000_000}" }
+        val result = PerformanceDiagnostics.parseFrames(header + half + "\n" + header + half +
+            "\n0,-9223372036854775808,9223372036854775807", "com.example.test")
+        assertEquals(90, result.getInt("sample_frames"))
+        assertTrue(result.isNull("frame_trend"))
+    }
+
     @Test fun frameParserReportsPercentilesAndGpuLatencyWithoutInventingGpuUsage() {
         val csv = """
             Applications Graphics Acceleration Info:

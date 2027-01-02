@@ -40,10 +40,12 @@ object LocalMcpServer {
     @Volatile private var active = false
     private val lock = Any()
     private val clients = LocalMcpSocketRegistry()
+    private val uiSessions = UiAutomationLane.queue
 
     fun start(context: Context): Boolean = synchronized(lock) {
         if (active && listener?.isClosed == false) return@synchronized true
         active = false
+        uiSessions.clear()
         clients.stop()
         workers?.shutdownNow()
         workers = null
@@ -67,7 +69,7 @@ object LocalMcpServer {
                             workerPool.execute {
                                 try {
                                     if (clients.isCurrent(generation))
-                                        handle(client, context.applicationContext)
+                                        handle(client, context.applicationContext, generation)
                                 } finally {
                                     runCatching { client.close() }
                                     clients.release(client)
@@ -102,6 +104,7 @@ object LocalMcpServer {
 
     fun stop() = synchronized(lock) {
         active = false
+        uiSessions.clear()
         clients.stop()
         // Interrupt active handlers and discard queued work on Stop/Quit.
         workers?.shutdownNow()
@@ -157,7 +160,7 @@ object LocalMcpServer {
                 """{"error":"temporarily_unavailable","error_description":"OAuth storage unavailable; retry later"}""")
         }
 
-    private fun handle(client: Socket, context: Context) {
+    private fun handle(client: Socket, context: Context, generation: Long) {
         client.use { socket ->
             try {
                 socket.soTimeout = 7000
@@ -309,7 +312,66 @@ object LocalMcpServer {
                 // A cached remote tool name cannot bypass a disabled permission.
                 var incidentDelivery:IncidentArchive.Delivery?=null
                 val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
+                // Only a verified device relay can assert the Worker-derived OAuth client identity.
+                val relayUiPrincipal = if (delegated) headers["x-logger-ui-principal"]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } else null
+                val uiPrincipal = if (relayUiPrincipal != null) IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|relay-ui|"+relayUiPrincipal) else incidentPrincipal
                 val result = LocalMcpProtocol.execute(request,
+                    uiSessionReader = { name, args ->
+                        if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image","run_ui_test")) {
+                            val service=UiAutomationService.connected
+                            val sid=args.getString("session_id")
+                            val pkg=args.getString("package_name")
+                            val valid={ active && clients.isCurrent(generation) && uiSessions.canAct(uiPrincipal,sid,pkg) }
+                            if(service==null || !service.available()) JSONObject().put("status","local_authorization_required").put("next","enable_android_accessibility_locally")
+                            else try {
+                                uiSessions.withActive(uiPrincipal,sid,pkg) {
+                                    if(!valid()) JSONObject().put("status","session_ended")
+                                    else {
+                                        val response=when(name) {
+                                        "observe_ui" -> service.observe(sid,pkg)
+                                        "launch_ui_app" -> service.launch(sid,pkg,valid)
+                                        "capture_ui_image" -> service.image(sid,pkg,valid)
+                                        "run_ui_test" -> service.runTest(sid,pkg,requireNotNull(UiTestPlan.parse(args.optJSONArray("steps"))),valid)
+                                        else -> service.act(sid,pkg,args.getString("snapshot_id"),args.getString("node_id"),args.getString("action"),args.optString("text").takeIf { args.has("text") },valid)
+                                        }
+                                        if(valid()) response else JSONObject().put("status","session_ended").put("next","end_ui_session")
+                                    }
+                                }
+                            } catch (_: IllegalStateException) {
+                                JSONObject().put("status","session_not_active_or_busy").put("next","get_ui_session_status")
+                            }
+                        } else synchronized(lock) {
+                            check(active && clients.isCurrent(generation))
+                            val view = when (name) {
+                                "queue_ui_session" -> {
+                                    val service = UiAutomationService.connected
+                                    val pkg = args.getString("package_name")
+                                    when {
+                                        service == null || !service.available() -> UiSessionQueue.View("local_authorization_required")
+                                        !service.targetAuthorized(pkg) -> UiSessionQueue.View("target_not_authorized")
+                                        else -> uiSessions.request(uiPrincipal, args.getString("request_id"), pkg)
+                                    }
+                                }
+                                "get_ui_session_status" -> uiSessions.status(uiPrincipal, args.getString("session_id"))
+                                "end_ui_session" -> uiSessions.end(uiPrincipal, args.getString("session_id"))
+                                else -> throw IllegalArgumentException()
+                            }
+                            JSONObject().put("status",view.status).put("screen_control_available",UiAutomationService.connected?.available()==true).apply {
+                                put("semantic_ui_available",UiAutomationService.connected?.available()==true)
+                                put("screenshot_available",android.os.Build.VERSION.SDK_INT>=34 && UiAutomationService.connected?.available()==true)
+                                put("next",when(view.status) { "active" -> "observe_ui"; "queued","ending" -> "get_ui_session_status"; else -> "none" })
+                                if(view.status=="queued" || view.status=="ending") put("retry_after_ms",1500)
+                                if(view.status=="active") put("idle_timeout_ms",UiSessionQueue.IDLE_MS)
+                                view.sessionId?.let { put("session_id", it) }
+                                view.packageName?.let { put("package_name", it) }
+                                view.position?.let { put("queue_position", it) }
+                            }
+                        }
+                    },
+                    deploymentReader = { name, args ->
+                        if (name == "get_deployment_status") ExperimentalDeployments.status(context)
+                        else ExperimentalDeployments.queue(context, args.getString("apk_url"), args.optString("package_name").takeIf { args.has("package_name") }, UiTestPlan.parse(args.optJSONArray("ui_test_steps")))
+                    },
                     incidentReader={name,args->
                         val store=IncidentArchiveDevice.store(context)
                         when(name){
@@ -349,7 +411,7 @@ object LocalMcpServer {
                             kotlinx.coroutines.runBlocking {
                                 // Captures are bounded to 10 seconds; the trace parser
                                 // may need more time after capture to process its output.
-                                val budgetMs = if (name == "get_surfaceflinger_perfetto") 60_000L else 20_000L
+                                val budgetMs = if (name in setOf("get_surfaceflinger_perfetto","get_memory_pressure")) 60_000L else 20_000L
                                 kotlinx.coroutines.withTimeout(budgetMs) {
                                     val pkg = arguments.optString("package_name")
                             val budget = arguments.optDouble("frame_budget_ms", 16.67)
@@ -368,7 +430,7 @@ object LocalMcpServer {
                                 "get_decoder_surface_profile" -> DecoderSurfaceDiagnostics.capture(pkg)
                                 "get_adb_transport_profile" -> ShizukuTransportDiagnostics.profile()
                                 "get_battery_diagnostics" -> DeviceDiagnostics.battery()
-                                "get_memory_pressure" -> DeviceDiagnostics.memory()
+                                "get_memory_pressure" -> DeviceDiagnostics.memory(context.applicationInfo.nativeLibraryDir,allowPerfetto=true)
                                 "get_wakelock_usage" -> DeviceDiagnostics.wakelocks(arguments.optInt("limit", 20))
                                 "get_screen_off_baseline" -> DeviceDiagnostics.beginScreenOff()
                                 "get_screen_off_report" -> DeviceDiagnostics.reportScreenOff(arguments.optInt("limit", 20))
@@ -396,7 +458,7 @@ object LocalMcpServer {
                     // A receipt becomes usable only after successful complete write.
                     runCatching{IncidentArchiveDevice.store(context).delivered(delivery)}
                 }
-                val incidentCall=request.optJSONObject("params")?.optString("name") in LocalMcpProtocol.incidentTools
+                val incidentCall=request.optJSONObject("params")?.optString("name") in (LocalMcpProtocol.incidentTools + LocalMcpProtocol.deploymentTools + LocalMcpProtocol.uiSessionTools)
                 // Capture the same response payload prepared for and written to
                 // this authenticated MCP connection. No HTTP/OAuth headers saved.
                 McpAuditStore.record(context, agent,
@@ -486,14 +548,14 @@ object LocalMcpServer {
             val begin=System.currentTimeMillis()
             val metrics=kotlinx.coroutines.runBlocking {
                 val result=linkedMapOf<String,JSONObject>()
-                kotlinx.coroutines.withTimeout(45_000L){
+                kotlinx.coroutines.withTimeout(58_000L){
                     suspend fun add(name:String,block:suspend()->JSONObject){
-                        try { result[name]=kotlinx.coroutines.withTimeoutOrNull(7_500L){block()}?:JSONObject().put("status","unavailable") }
+                        try { result[name]=kotlinx.coroutines.withTimeoutOrNull(if(name=="get_memory_pressure")32_000L else 6_000L){block()}?:JSONObject().put("status","unavailable") }
                         catch(e:kotlinx.coroutines.CancellationException){throw e}
                         catch(_:Exception){result[name]=JSONObject().put("status","unavailable")}
                     }
                     add("get_cpu_usage"){PerformanceDiagnostics.cpu(pkg,20)}
-                    add("get_memory_pressure"){DeviceDiagnostics.memory()}
+                    add("get_memory_pressure"){DeviceDiagnostics.memory(context.applicationInfo.nativeLibraryDir,allowPerfetto=true)}
                     add("get_app_runtime"){AppRuntimeDiagnostics.inspect(pkg)}
                     add("get_battery_diagnostics"){DeviceDiagnostics.battery()}
                     add("get_thermal_state"){OnDemandSystemDiagnostics.thermal()}

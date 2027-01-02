@@ -280,7 +280,7 @@ class SurfaceActivityDiagnosticsTest {
             """{"jsonrpc":"2.0","method":"tools/list","id":1}"""),
             performanceReader = reader)!!
             .getJSONObject("result").getJSONArray("tools")
-        assertEquals(33, tools.length())
+        assertEquals(LocalMcpProtocol.builtInToolNames().size, tools.length())
         assertEquals(0, called)
         for (name in names) {
             val schema = (0 until tools.length()).map { tools.getJSONObject(it) }

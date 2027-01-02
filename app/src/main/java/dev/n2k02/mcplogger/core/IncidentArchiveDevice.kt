@@ -79,10 +79,46 @@ internal object IncidentArchiveDevice {
         val previous=prefs(c).getLong("heartbeat_cursor_ms",0)
         val latestWindow=if(automatic&&previous in 1..now)
             (previous-120_000L).coerceAtLeast(0) else 0L
-        val reports=IncidentEvidence.collect(rows,uids,now,source).filter{it.optLong("event_at_ms")>=latestWindow}
+        val reports=IncidentEvidence.collect(rows,uids,now,source)
+        // These are capture-time readings, not measurements at the historical crash.
+        // Android framework reads only; no additional shell polling or wake lock.
+        if(reports.isNotEmpty()){
+            val sample=JSONObject().put("sampled_at_ms",System.currentTimeMillis())
+                .put("android_sdk",android.os.Build.VERSION.SDK_INT)
+            runCatching{
+                val memory=android.app.ActivityManager.MemoryInfo()
+                c.getSystemService(android.app.ActivityManager::class.java)?.let{
+                    it.getMemoryInfo(memory);sample.put("available_ram_kib",memory.availMem/1024)
+                }
+            }
+            runCatching{
+                val percent=c.getSystemService(android.os.BatteryManager::class.java)
+                    ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                if(percent!=null&&percent in 0..100)sample.put("battery_percent",percent)
+            }
+            if(android.os.Build.VERSION.SDK_INT>=29)runCatching{
+                c.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus?.let{
+                    sample.put("thermal_status",it)
+                }
+            }
+            reports.forEach{report->
+                val details=JSONObject(sample.toString())
+                val pkg=report.optString("package_name").takeUnless{it.isBlank()||it=="null"}
+                if(pkg!=null)runCatching{
+                    @Suppress("DEPRECATION")
+                    val info=c.packageManager.getPackageInfo(pkg,0)
+                    @Suppress("DEPRECATION")
+                    val code=if(android.os.Build.VERSION.SDK_INT>=28)info.longVersionCode else info.versionCode.toLong()
+                    if(code>=0)details.put("app_version_code_at_capture",code)
+                }
+                report.put("capture_context",details)
+            }
+        }
+        if(NativeLogRows.incidentContextConfirmed.getAndSet(false))
+            android.util.Log.i("LoggerRust","Native incident context batch active")
         return synchronized(this) {
             if(!enabled(c)||(automatic&&!automaticAllowed(c)))return@synchronized 0
-            val added=if(reports.isNotEmpty())store(c).append(reports) else 0
+            val added=if(reports.isNotEmpty())store(c).append(reports,latestWindow) else 0
             if(added>0)android.util.Log.i("LoggerIncident","Structured incident capture: candidates=${reports.size}, stored=$added")
             if(automatic){
                 prefs(c).edit().putLong("heartbeat_cursor_ms",now).apply()
@@ -159,6 +195,6 @@ internal class IncidentScanGate {
             (previous<=0 || now>=previous && now-previous>=INTERVAL_MS)
         // Filter system/event ANR rows first then crash-only context. Strictly fixed,
         // bounded output, no caller interpolation or system clearing.
-        const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b crash -v uid -v epoch -d -t 300"
+        const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b main -v uid -v epoch -d -t 250 \"*:W\"; logcat -b crash -v uid -v epoch -d -t 1500"
     }
 }

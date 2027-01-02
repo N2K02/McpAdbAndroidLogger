@@ -161,7 +161,7 @@ class LogMonitorService : Service() {
                 val snapshot = LogFoxParser.parseSnapshot(output)
                 val rows = snapshot.rows
                 incidentContext?.let { context ->
-                    runCatching { IncidentArchiveDevice.capture(context,rows,MonitorState.packageUids.value,
+                    runCatching { IncidentArchiveDevice.capture(context,rows,MonitorState.diagnosticPackageUids.value.ifEmpty { MonitorState.packageUids.value },
                         scannedAt,"existing_logcat_read") }.onFailure {
                         android.util.Log.w("LoggerIncident","Structured incident capture unavailable")
                     }
@@ -243,9 +243,10 @@ class LogMonitorService : Service() {
                         MonitorState.packageUids.value.isNotEmpty(), force)) {
                     return@withLock MonitorState.packages.value
                 }
-                val output = AdbTransport.exec("pm list packages -3 -U",
+                val output = AdbTransport.exec(PackageListParser.INVENTORY_COMMAND,
                     timeoutMs = 12000).getOrThrow()
-                val known = PackageListParser.parse(output)
+                val (known,all) = PackageListParser.inventory(output)
+                MonitorState.diagnosticPackageUids.value = all
                 MonitorState.packageUids.value = known
                 MonitorState.packages.value = known.keys.sorted().take(500)
                 lastPackagesRefreshedAtMs = SystemClock.elapsedRealtime()
@@ -585,7 +586,7 @@ class LogMonitorService : Service() {
             if (localIncidentEnabled() && localShellReady() &&
                 generation == resetGate.deviceGeneration() && !MonitorState.clearingDeviceLogcat.value) {
                 runCatching {
-                    IncidentArchiveDevice.capture(applicationContext,rows,MonitorState.packageUids.value,
+                    IncidentArchiveDevice.capture(applicationContext,rows,MonitorState.diagnosticPackageUids.value.ifEmpty { MonitorState.packageUids.value },
                         System.currentTimeMillis(),"opt_in_local_crash_scan")
                 }
             }
@@ -672,6 +673,7 @@ class LogMonitorService : Service() {
         startForeground(2026, notification)
         foreground = true
         MonitorState.foregroundServiceActive.value = true
+        scope.launch { ExperimentalDeployments.runLoop(applicationContext) }
         ensureLocalIncidentMonitoring()
     }
 
@@ -696,6 +698,7 @@ class LogMonitorService : Service() {
         job = null
     }
     override fun onDestroy() {
+        ExperimentalDeployments.cancelTransfer()
         networkCallback?.let { callback ->
             runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback) }
         }

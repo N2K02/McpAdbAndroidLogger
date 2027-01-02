@@ -222,3 +222,18 @@ test("production OAuth storage and origin survive Git deployments", () => {
   assert.doesNotMatch(config, /^MCP_OWNER_KEY\s*=/m);
   assert.doesNotMatch(config, /^MCP_AUTH_MODE\s*=/m);
 });
+
+test("authenticated phone protocol rejection is bounded and not misreported as device identity failure", async () => {
+  const route = new McpRoute({}, {});
+  const target = { device_id: idA };
+  const msg = { jsonrpc:"2.0", id:7, method:"tools/call", params:{name:"queue_experimental_update"} };
+  route.proxy = async () => new Response(JSON.stringify({jsonrpc:"2.0",id:7,error:{code:-32602,message:"private upstream text"}}));
+  const reply = await route.phoneRpc(target,msg);
+  assert.equal(reply.error.code,-32602);
+  assert.match(reply.error.message,/rejected tool arguments or deployment policy/);
+  assert.doesNotMatch(reply.error.message,/private upstream text/);
+  route.proxy = async () => new Response(JSON.stringify({jsonrpc:"2.0",id:8,error:{code:-32602}}));
+  assert.equal(await route.phoneRpc(target,msg),null);
+  route.proxy = async () => new Response(JSON.stringify({jsonrpc:"2.0",id:7,result:{content:[{type:"text",text:JSON.stringify({device_id:idB})}]}}));
+  assert.equal(await route.phoneRpc(target,msg),null);
+});

@@ -18,6 +18,9 @@ if grep -q 'android.permission.POST_NOTIFICATIONS' ui-tour/installed-package-per
   exit 1
 fi
 echo 'Signed APK: notification permission absent; foreground and MCP tests run without it'
+# A process logs native metadata use once; retain only the boolean marker
+# across the existing cold-launch logcat clears, never the feed or user data.
+rm -f ui-tour/updater-native-active.txt
 for attempt in 1 2 3; do
   adb shell am force-stop "$PACKAGE" || true
   adb logcat -c
@@ -37,6 +40,9 @@ for attempt in 1 2 3; do
     echo "----- crash footer -----"
     adb logcat -d -b crash -v threadtime | tail -30
     exit 1
+  fi
+  if adb logcat -d -s N2K02Updater | grep -E "Rust metadata (array|object) scan active" >/dev/null; then
+    echo 'Signed updater metadata scanner active' > ui-tour/updater-native-active.txt
   fi
   echo "Cold-launch $attempt: app process $PID still running"
 done
@@ -75,4 +81,5 @@ echo 'Signed minified APK: 3 successful cold launches plus background foreground
 python3 .github/scripts/ui_tour.py "$PACKAGE" .github/scripts/ui_tour.txt
 PYTHONPATH=.github/scripts python3 .github/scripts/live_logs.py
 PYTHONPATH=.github/scripts python3 -m unittest discover -s .github/scripts -p test_reliability_smoke.py
+python3 .github/scripts/test_system_palette.py
 python3 .github/scripts/reliability_smoke.py "$PACKAGE"

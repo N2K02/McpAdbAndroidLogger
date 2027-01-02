@@ -20,7 +20,7 @@ internal object DeviceDiagnostics {
     // Light apps sit far below the big consumers: a short list would hide them.
     private const val MAX_POWER_ROWS = 100
     private const val BATTERY_COMMAND = "dumpsys battery"
-    private const val MEMORY_COMMAND = "cat /proc/meminfo; echo __MCP_PSI__; cat /proc/pressure/memory 2>&1"
+    private const val MEMORY_COMMAND = "cat /proc/meminfo; echo __MCP_PSI__; cat /proc/pressure/memory 2>&1; echo __MCP_PSI_CPU__; cat /proc/pressure/cpu 2>&1; echo __MCP_PSI_IO__; cat /proc/pressure/io 2>&1"
     // Keep aggregate 'awl' records: newer Android versions emit these per-UID
     // partial wakelock durations independently of per-tag 'wl' rows.
     // Checkin fields are machine-readable; all tag names are discarded.
@@ -31,7 +31,6 @@ internal object DeviceDiagnostics {
     private val lock = Mutex()
     private val uidRegex = Regex("""\buid=(\d{1,7})\b""")
     private val kvRegex = Regex("""^([A-Za-z_][A-Za-z_0-9()]*):\s*(\d+)\s*kB$""")
-    private val psiRegex = Regex("""(some|full)\s+avg10=([0-9.]+)\s+avg60=([0-9.]+)\s+avg300=([0-9.]+)\s+total=(\d+)""")
     @Volatile private var baseline: Baseline? = null
 
     private data class Baseline(val takenAt: Long, val batteryLevel: Int?,
@@ -58,11 +57,21 @@ internal object DeviceDiagnostics {
     private suspend fun command(cmd: String): String =
         AdbTransport.exec(cmd, timeoutMs = TIMEOUT_MS).getOrThrow()
 
-    suspend fun memory(): JSONObject = snapshot {
-        val raw = command(MEMORY_COMMAND)
-        withContext(Dispatchers.Default) { parseMemory(raw) }
-            .put("taken_at", System.currentTimeMillis())
-            .put("source", "/proc/meminfo and /proc/pressure/memory")
+    suspend fun memory(nativeLibraryDir:String?=null, allowPerfetto:Boolean=false): JSONObject = snapshot {
+        val raw = AdbTransport.exec(MEMORY_COMMAND, timeoutMs = 5_000L).getOrThrow()
+        val taken=System.currentTimeMillis()
+        val result=withContext(Dispatchers.Default) { parseMemory(raw) }
+        val direct=result.getJSONObject("pressure")
+        val trace=if(allowPerfetto&&!PressureDiagnostics.complete(direct))
+            PressureDiagnostics.capture(nativeLibraryDir) else PressureDiagnostics.Outcome("not_needed_or_not_requested")
+        val combined=PressureDiagnostics.merge(direct,trace.rows)
+        result.put("pressure",combined).put("psi",combined.getJSONObject("memory"))
+            .put("psi_status",if(combined.getJSONObject("memory").length()>0)"ok" else result.getString("psi_status"))
+            .put("perfetto_psi_status",trace.status)
+            .put("pressure_status",if(PressureDiagnostics.complete(combined))"ok" else
+                if(PressureDiagnostics.resources.any{combined.getJSONObject(it).length()>0})"partial" else "unavailable")
+            .put("taken_at",taken).put("completed_at",System.currentTimeMillis())
+            .put("source","/proc/meminfo; direct PSI and optional Perfetto linux.sys_stats")
     }
 
     suspend fun battery(): JSONObject = snapshot {
@@ -134,50 +143,61 @@ internal object DeviceDiagnostics {
 
     internal fun parseMemory(text: String): JSONObject {
         val mem = mutableMapOf<String, Long>()
-        val psi = JSONObject()
         var inPsi = false
-        var psiFailure: String? = null
+        var resource="memory"
+        val pressureText=linkedMapOf<String,StringBuilder>()
         for (line in text.lineSequence()) {
-            if (line.trim() == "__MCP_PSI__") { inPsi = true; continue }
-            if (!inPsi) {
-                val m = kvRegex.matchEntire(line.trim()) ?: continue
-                mem[m.groupValues[1]] = m.groupValues[2].toLongOrNull() ?: continue
-            } else {
-                // Preserve a safe reason code without leaking raw shell output.
-                if (line.contains("Permission denied", ignoreCase = true) ||
-                    line.contains("Operation not permitted", ignoreCase = true))
-                    psiFailure = "permission_denied"
-                else if (line.contains("No such file", ignoreCase = true) ||
-                    line.contains("not found", ignoreCase = true))
-                    psiFailure = "not_supported"
-                val m = psiRegex.find(line) ?: continue
-                psi.put(m.groupValues[1], JSONObject()
-                    .put("avg10_percent", m.groupValues[2].toDoubleOrNull() ?: JSONObject.NULL)
-                    .put("avg60_percent", m.groupValues[3].toDoubleOrNull() ?: JSONObject.NULL)
-                    .put("avg300_percent", m.groupValues[4].toDoubleOrNull() ?: JSONObject.NULL)
-                    .put("total_stall_microseconds", m.groupValues[5].toLongOrNull() ?: JSONObject.NULL))
+            when(line.trim()) {
+                "__MCP_PSI__" -> {inPsi=true;resource="memory";continue}
+                "__MCP_PSI_CPU__" -> {inPsi=true;resource="cpu";continue}
+                "__MCP_PSI_IO__" -> {inPsi=true;resource="io";continue}
             }
+            if(inPsi){
+                val buffer=pressureText.getOrPut(resource){StringBuilder()}
+                if(buffer.length<8192)buffer.append(line.take(512)).append('\n')
+            }else{
+                val m=kvRegex.matchEntire(line.trim())?:continue
+                mem[m.groupValues[1]]=m.groupValues[2].toLongOrNull()?:continue
+            }
+        }
+        val pressure=JSONObject()
+        val directStatus=JSONObject()
+        for(name in PressureDiagnostics.resources){
+            val raw=pressureText[name]?.toString().orEmpty()
+            val rows=PressureDiagnostics.parseProc(raw)
+            pressure.put(name,rows);directStatus.put(name,PressureDiagnostics.procStatus(raw,rows))
         }
         val available = mem["MemAvailable"]
         val total = mem["MemTotal"]
         val swapTotal = mem["SwapTotal"]
         val swapFree = mem["SwapFree"]
+        val availablePercent=if(total!=null&&total>0&&available!=null&&available in 0..total)
+            rounded(available*100.0/total) else null
+        val swapPercent=if(swapTotal!=null&&swapTotal>0&&swapFree!=null&&swapFree in 0..swapTotal)
+            rounded((swapTotal-swapFree)*100.0/swapTotal) else null
+        val advisory=when {
+            availablePercent==null -> "unknown"
+            availablePercent<10.0&&swapPercent!=null&&swapPercent>=80.0 -> "low_ram_and_high_swap"
+            availablePercent<10.0 -> "low_available_ram"
+            swapPercent!=null&&swapPercent>=80.0 -> "high_swap_usage"
+            else -> "no_threshold_warning"
+        }
         return JSONObject()
             .put("status", if (total == null) "unavailable" else "ok")
             .put("total_ram_kib", total ?: JSONObject.NULL)
             .put("available_ram_kib", available ?: JSONObject.NULL)
-            .put("available_ram_percent", if (available != null && total != null && total > 0)
-                rounded(available * 100.0 / total) else JSONObject.NULL)
+            .put("available_ram_percent", availablePercent ?: JSONObject.NULL)
+            .put("swap_used_percent",swapPercent ?: JSONObject.NULL)
+            .put("memory_advisory",advisory)
             .put("swap_total_kib", swapTotal ?: JSONObject.NULL)
             .put("swap_used_kib", if (swapTotal != null && swapFree != null)
                 (swapTotal - swapFree).coerceAtLeast(0) else JSONObject.NULL)
-            .put("psi", psi)
-            .put("psi_status", if (psi.length() > 0) "ok" else
-                psiFailure ?: "unavailable")
-            .put("notes", "PSI requires readable /proc/pressure/memory. If blocked by " +
-                "Android/SELinux the read is reported as unavailable rather than zero. " +
-                "RAM and swap remain readable from /proc/meminfo; neither alone proves " +
-                "memory-pressure stalls. PSI percentages represent memory stalls.")
+            .put("psi",pressure.getJSONObject("memory"))
+            .put("psi_status",directStatus.getString("memory"))
+            .put("pressure",pressure).put("direct_psi_status",directStatus)
+            .put("notes","Direct PSI reports kernel rolling averages; Perfetto reports measured short-window stalls only. " +
+                "Missing metrics remain unavailable, never zero. RAM and swap alone do not establish stall pressure. " +
+                "System-wide CPU full is undefined and omitted from live results. PSI is device-wide, not per-app.")
     }
 
     internal fun parseBattery(text: String): JSONObject {
@@ -212,7 +232,12 @@ internal object DeviceDiagnostics {
     }
 
     /** Parses only known, numerical checkin fields; never echoes raw wake-lock tags. */
-    internal fun parseCheckin(text: String): BatteryStats {
+    internal fun parseCheckin(text: String, preferNative: Boolean = true): BatteryStats {
+        // Project only awl/bt records into the bounded numeric parser. All
+        // package mappings, text validation, wl tag fallback, power estimates
+        // and unrelated fields retain their established Kotlin semantics.
+        val aggregate = if(preferNative && text.length <= BatteryAggregate.MAX_UNITS &&
+            NativeLogRows.available) StringBuilder() else null
         val packages = mutableMapOf<Int, String>()
         val locks = mutableMapOf<Int, Long>()
         val aggregatedLocks = mutableMapOf<Int, Long>()
@@ -224,7 +249,13 @@ internal object DeviceDiagnostics {
         var batteryRealtime: Long? = null
         var clock: Long? = null
         for (line in text.lineSequence()) {
-            val p = line.trim().split(',', limit = 32)
+            val row=line.trim()
+            if(aggregate!=null&&BatteryAggregate.isAggregate(row)){
+                aggregate.append(row).append('\n')
+                if(aggregate.length>BatteryAggregate.MAX_UNITS)return parseCheckin(text,false)
+                continue
+            }
+            val p = row.split(',', limit = 32)
             if (p.size < 5 || p[0].toIntOrNull() == null) continue
             val uid = p[1].toIntOrNull() ?: continue
             when (p[3]) {
@@ -284,6 +315,15 @@ internal object DeviceDiagnostics {
                     screenOff = p[10].toLongOrNull()?.takeIf { it >= 0 }
                 }
             }
+        }
+        if(aggregate!=null&&aggregate.isNotEmpty()){
+            val parsed=BatteryAggregate.parse(aggregate.toString(),false)
+                ?:return parseCheckin(text,false) // complete original scan, never partial
+            aggregatedLocks.putAll(parsed.partial)
+            batteryRealtime=parsed.battery
+            clock=parsed.epoch
+            screenOff=parsed.off
+            runCatching { android.util.Log.i("LoggerRust","Native battery aggregate parser active") }
         }
         // Prefer aggregated counters when present; tag-level sums are only a
         // fallback and must not be added to the aggregated value.

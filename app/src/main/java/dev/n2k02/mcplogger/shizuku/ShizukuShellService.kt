@@ -20,6 +20,20 @@ class ShizukuShellService : Binder() {
             reply?.writeNoException()
             kotlin.system.exitProcess(0)
         }
+        if (code == TRANSACTION_DEPLOY) {
+            data.enforceInterface(DESCRIPTOR)
+            check(Process.myUid() == Process.SHELL_UID)
+            val caller = Binder.getCallingUid()
+            val owners = execute("pm list packages -U --user 0 dev.n2k02.mcplogger", 5000L)
+            check(owners.lineSequence().any { it.trim() == "package:dev.n2k02.mcplogger uid:$caller" })
+            val pkg = requireNotNull(data.readString())
+            val length = data.readLong()
+            val apk = android.os.ParcelFileDescriptor.CREATOR.createFromParcel(data)
+            val result = apk.use { ApkInstallTransaction.install(pkg, length, it, lifecycle) }
+            reply?.writeNoException()
+            reply?.writeString(result)
+            return true
+        }
         if (code != TRANSACTION_EXEC) return super.onTransact(code, data, reply, flags)
         data.enforceInterface(DESCRIPTOR)
         check(Process.myUid() == Process.SHELL_UID) { "Non-shell Shizuku user service" }
@@ -72,6 +86,7 @@ class ShizukuShellService : Binder() {
         const val DESCRIPTOR = "dev.n2k02.mcplogger.shizuku.ShizukuShellService"
         const val TRANSACTION_DESTROY = 16777115
         const val TRANSACTION_EXEC = FIRST_CALL_TRANSACTION + 1
+        const val TRANSACTION_DEPLOY = FIRST_CALL_TRANSACTION + 2
         const val MAX_COMMAND_CHARS = 16384
         const val MAX_OUTPUT_BYTES = 4 * 1024 * 1024
     }

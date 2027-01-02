@@ -135,7 +135,7 @@ async function processState(s,request,env,now){
     const header=request.headers.get("Authorization")??"",token=header.startsWith("Bearer ")?header.slice(7):"";
     const r=validNonce(token)?s.tokens[await digest(token)]:null;
     if(!r||r.kind!=="access"||r.aud!==aud||!scopeList(r.scope).includes(SCOPE)||!s.clients[r.client])return json({error:"invalid_token"},401,{"WWW-Authenticate":challengeHeader(issuer)});
-    return json({connector:r.connector,expiresAt:r.expiry,generation:await keyGeneration(env.MCP_OWNER_KEY)});
+    return json({connector:r.connector,expiresAt:r.expiry,generation:await keyGeneration(env.MCP_OWNER_KEY),principal:await digest("ui-client:"+r.client)});
   }
   if(path.startsWith("/.well-known/"))return method==="GET"?metadata(path,issuer):response(405,"GET required");
   if(path==="/oauth/consent.js")return method==="GET"?new Response(CONSENT_SCRIPT,{headers:{...SECURITY,"Content-Type":"application/javascript; charset=utf-8"}}):response(405,"GET required");
@@ -250,6 +250,6 @@ export async function workerOAuth(request,env){
   if(request.method!=="POST")return response(405,"Use Streamable HTTP POST");
   const info=await verified.json();
   return env.MCP_ROUTE.getByName("android-phone").fetch(new Request("https://relay.internal/server-rpc",{
-    method:"POST",body,headers:info.connector?{"X-Logger-Connector":info.connector,"X-Logger-Key-Generation":info.generation,"X-Logger-Token-Expiry":String(info.expiresAt/1000)}:{},
+    method:"POST",body,headers:{"X-Logger-UI-Principal":info.principal,...(info.connector?{"X-Logger-Connector":info.connector,"X-Logger-Key-Generation":info.generation,"X-Logger-Token-Expiry":String(info.expiresAt/1000)}:{})},
   }));
 }

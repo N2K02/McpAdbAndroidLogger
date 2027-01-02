@@ -8,7 +8,7 @@ internal object LocalMcpProtocol {
     const val VERSION = "2025-11-25"
     // Readable through the original get_device_status tool even when an MCP client
     // still has an old tools/list cache. Never starts a shell diagnostic.
-    const val CATALOG_REVISION = "2027-01-01-private-incident-reports-1"
+    const val CATALOG_REVISION = "2027-01-02-ui-session-5"
     private val names = listOf("get_device_status", "list_installed_apps", "get_live_logs",
         "search_logs", "get_crashes", "get_anrs", "get_cpu_usage",
         "get_frame_timing", "get_performance_snapshot", "get_decoder_surface_profile",
@@ -19,7 +19,12 @@ internal object LocalMcpProtocol {
         "get_diagnostic_correlation", "get_app_runtime", "get_app_ops",
         "get_app_services", "get_app_audio_state", "get_app_jobs", "get_thermal_state",
         "get_crash_triage", "get_device_capabilities", "list_incident_reports", "read_incident_report",
-        "ack_incident_review", "capture_health_incident")
+        "ack_incident_review", "capture_health_incident", "get_deployment_status", "queue_experimental_update",
+        "queue_ui_session", "get_ui_session_status", "end_ui_session", "observe_ui", "perform_ui_action", "launch_ui_app", "capture_ui_image", "run_ui_test")
+
+    internal val uiSessionTools = setOf("queue_ui_session", "get_ui_session_status", "end_ui_session", "observe_ui", "perform_ui_action", "launch_ui_app", "capture_ui_image", "run_ui_test")
+
+    internal val deploymentTools = setOf("get_deployment_status", "queue_experimental_update")
 
     internal val incidentTools = setOf("list_incident_reports","read_incident_report","ack_incident_review","capture_health_incident")
 
@@ -37,7 +42,9 @@ internal object LocalMcpProtocol {
                 performanceReader: ((String, JSONObject) -> JSONObject)? = null,
                 captureReader: ((DiagnosticLogcat.Options) -> List<LogEvent>)? = null,
                 deviceIdentity: JSONObject? = null,
-                incidentReader: ((String,JSONObject)->JSONObject)? = null): JSONObject? {
+                incidentReader: ((String,JSONObject)->JSONObject)? = null,
+                deploymentReader: ((String,JSONObject)->JSONObject)? = null,
+                uiSessionReader: ((String,JSONObject)->JSONObject)? = null): JSONObject? {
         val id = req.opt("id") ?: JSONObject.NULL
         val method = req.optString("method")
         if (req.optString("jsonrpc") != "2.0" || method.isEmpty())
@@ -75,11 +82,57 @@ internal object LocalMcpProtocol {
                             if(name=="ack_incident_review")require(args.optString("review_receipt").length in 32..100)
                             if(name=="capture_health_incident")require(PerformanceDiagnostics.validPackage(args.optString("package_name")))
                         }
-                        val output = if(name in incidentTools) {
+                        if (name in deploymentTools) {
+                            require(deviceIdentity != null && args.opt("device_id") is String &&
+                                args.optString("device_id") == deviceIdentity.optString("device_id"))
+                            val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name", "apk_url", "ui_test_steps") else setOf("device_id")
+                            require(args.keys().asSequence().toSet().let { keys -> keys.all { it in allowed } && keys.contains("device_id") && (name != "queue_experimental_update" || keys.contains("apk_url")) })
+                            if (args.has("apk_url")) require(args.opt("apk_url") is String && DeploymentPolicy.directRelease(args.optString("apk_url")) != null)
+                            if (name == "queue_experimental_update" && args.has("package_name")) require(args.opt("package_name") is String && DeploymentPolicy.validPackage(args.optString("package_name")))
+                            if (name == "queue_experimental_update" && args.has("ui_test_steps")) {
+                                require(args.has("package_name") && UiTestPlan.parse(args.optJSONArray("ui_test_steps")) != null)
+                            }
+                        }
+                        if (name in uiSessionTools) {
+                            require(deviceIdentity != null && args.opt("device_id") is String &&
+                                args.optString("device_id") == deviceIdentity.optString("device_id"))
+                            val keys = when(name) {
+                                "queue_ui_session" -> setOf("device_id","package_name","request_id")
+                                "observe_ui", "launch_ui_app", "capture_ui_image" -> setOf("device_id","session_id","package_name")
+                                "run_ui_test" -> setOf("device_id","session_id","package_name","steps")
+                                "perform_ui_action" -> setOf("device_id","session_id","package_name","snapshot_id","node_id","action")
+                                else -> setOf("device_id","session_id")
+                            }
+                            val required = if (name == "perform_ui_action" && args.optString("action") == "set_text") keys + "text" else keys
+                            require(args.keys().asSequence().toSet() == required && required.filter { it != "steps" }.all { args.opt(it) is String })
+                            if (name == "run_ui_test") require(UiTestPlan.parse(args.optJSONArray("steps")) != null)
+                            if (name == "queue_ui_session") {
+                                require(PerformanceDiagnostics.validPackage(args.optString("package_name")))
+                                require(args.optString("request_id").matches(Regex("[A-Za-z0-9_-]{16,80}")))
+                            } else {
+                                require(UiAutomationPolicy.uuid(args.optString("session_id")))
+                                if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image","run_ui_test"))
+                                    require(PerformanceDiagnostics.validPackage(args.optString("package_name")))
+                                if (name == "perform_ui_action") {
+                                    require(UiAutomationPolicy.uuid(args.optString("snapshot_id")))
+                                    require(UiAutomationPolicy.node(args.optString("node_id")))
+                                    require(args.optString("action") in UiAutomationPolicy.actions)
+                                    if (args.optString("action") == "set_text") require(UiAutomationPolicy.testText(args.optString("text")))
+                                }
+                            }
+                        }
+                        val output = if (name in uiSessionTools) {
+                            uiSessionReader?.invoke(name,args) ?: throw IllegalStateException("UI session unavailable")
+                        } else if (name in deploymentTools) {
+                            deploymentReader?.invoke(name,args) ?: throw IllegalStateException("Deployment unavailable")
+                        } else if(name in incidentTools) {
                             incidentReader?.invoke(name,args)?:throw IllegalStateException("Incident archive unavailable")
                         } else readTool(name, args,
                             auditReader, logsReader, appsReader, performanceReader, captureReader)
-                        toolResult(withDevice(output, deviceIdentity), false)
+                        if (name == "capture_ui_image" && output is JSONObject) {
+                            val image = output.remove("_window_image") as? String
+                            uiImageResult(withDevice(output,deviceIdentity),image)
+                        } else toolResult(withDevice(output, deviceIdentity), false)
                     } catch (e: IllegalArgumentException) {
                         throw e
                     } catch (e: Exception) {
@@ -93,7 +146,8 @@ internal object LocalMcpProtocol {
                             else -> "diagnostic_failed"
                         }
                         toolResult(withDevice(JSONObject().put("status", "unavailable")
-                            .put("reason", reason).put("retryable", true), deviceIdentity), true)
+                            .put("reason", reason).put("retryable", name !in setOf("perform_ui_action","launch_ui_app","run_ui_test"))
+                            .apply { if (name in uiSessionTools) put("next","observe_ui") }, deviceIdentity), true)
                     } finally {
                         MonitorState.endMcpTool(name)
                     }
@@ -120,6 +174,11 @@ internal object LocalMcpProtocol {
         JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text")
             .put("text", readable(body)))).put("isError", failed)
 
+    internal fun uiImageResult(body: Any, image: String?): JSONObject = toolResult(body,false).apply {
+        if (image != null && image.length in 1..400_000)
+            getJSONArray("content").put(JSONObject().put("type","image").put("mimeType","image/jpeg").put("data",image))
+    }
+
     /** Indented, because people read tool answers in their AI app. */
     private fun readable(body: Any): String = when (body) {
         is JSONObject -> body.toString(2)
@@ -142,7 +201,7 @@ internal object LocalMcpProtocol {
             "Read decoder/surface lifecycle hints plus separate main-app and Chromium renderer CPU snapshots",
             "Read selected ADB or Shizuku shell verification and latency",
             "Read battery temperature, charge state and estimated per-UID energy since charge on demand",
-            "Read RAM, swap and kernel PSI memory stall metrics in a bounded on-demand snapshot",
+            "Read RAM, swap and device-wide memory/CPU/I/O PSI; uses bounded on-demand Perfetto fallback if direct procfs access is restricted",
             "Read currently held partial wakelocks plus per-UID partial hold times since charge",
             "Store an in-memory battery/wakelock baseline for a later screen-off comparison; no polling",
             "Read delta wake-lock durations and actual reported screen-off duration since the baseline",
@@ -150,7 +209,7 @@ internal object LocalMcpProtocol {
             "Sample 3-10 seconds of SurfaceFlinger TimeStats frames and compositor CPU, rank likely app render contributors; momentarily resets TimeStats",
             "Collect a 3-10 second Perfetto FrameTimeline and scheduling trace where an on-device processor is available; returns sanitized per-app counts and shared compositor CPU only",
             "List built-in and locally saved diagnostic Logcat profiles",
-            "Capture bounded contemporaneous Logcat, CPU, memory and battery diagnostics",
+            "Capture bounded sequential Logcat, CPU, memory/PSI, LMKD evidence and battery diagnostics; no causal attribution",
             "Inspect exact app processes, total PSS and Android runtime permission grants on demand",
             "Read safe AppOps modes for a validated app without revealing operation history",
             "Inspect exact-app running service and foreground-service hints on demand",
@@ -162,7 +221,18 @@ internal object LocalMcpProtocol {
             "List bounded local private incident report metadata; explicit selected phone, no new capture",
             "Read one complete structured incident report; receipt is only valid after a complete response",
             "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
-            "Save an explicit bounded selected-app health report with contemporaneous CPU/RAM/battery/thermal evidence"
+            "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
+            "Read global APK installation consent, queued requests and installation history",
+            "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity. Optional ui_test_steps run after verified installation and launch in the same exclusive lane."
+,
+            "Reserve one app-scoped UI test session on this phone in FIFO order. This reservation does not grant screen capture or input permission.",
+            "Read your own UI session state and queue position. Active session polling renews its bounded idle lease.",
+            "End your active UI session or cancel your queued session; the next queued session becomes eligible.",
+            "Read visible accessibility components in an active authorized same-signer app; returns a fresh snapshot and supported actions, not screenshots or editable text.",
+            "Perform one semantic action on an exact component of a fresh single-use snapshot and return acceptance plus the next observation. Never blindly retry mutations.",
+            "Launch only the installed authorized session target. Returns launch acceptance and next observation guidance; do not repeat blindly.",
+            "Capture only the authorized foreground app window on Android 14 or newer. Requires a safe component hierarchy and returns a bounded MCP image plus metadata.",
+            "Run a bounded sequential UI test (1-8 steps) in the active exclusive session. Exact selectors, assertions and semantic actions; stop on first failure. Action tests require a final assertion."
         )
         return JSONArray().apply {
             toolNames.forEachIndexed { index, name ->
@@ -244,6 +314,31 @@ internal object LocalMcpProtocol {
                     }
                     if(name=="ack_incident_review")fields.put("review_receipt",JSONObject().put("type","string").put("description","Receipt from a successfully read complete report"))
                 }
+                if (name in deploymentTools) {
+                    fields.put("device_id", JSONObject().put("type", "string").put("description", "Exact selected device_id from device status"))
+                    if (name == "queue_experimental_update") {
+                        fields.put("package_name", JSONObject().put("type", "string").put("description", "Optional expected installed package name; APK identity is verified"))
+                        fields.put("apk_url", JSONObject().put("type","string").put("description","Exact public GitHub release APK URL; any supported release channel"))
+                        fields.put("ui_test_steps", JSONObject("{\"type\":\"array\",\"description\":\"Optional bounded UI test plan to run after verified installation and launch. Requires exact package_name and local UI testing authorization. Only results, not selectors, enter deployment history.\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"operation\":{\"type\":\"string\"},\"selector_type\":{\"type\":\"string\"},\"selector_value\":{\"type\":\"string\"}},\"required\":[\"operation\",\"selector_type\",\"selector_value\"]}}"))
+                    }
+                }
+                if (name in uiSessionTools) {
+                    fields.put("device_id", JSONObject().put("type", "string").put("description", "Exact selected device_id from device status"))
+                    if (name == "queue_ui_session") {
+                        fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact target Android package"))
+                        fields.put("request_id", JSONObject().put("type", "string").put("description", "Unique job ID, reused for retries only; 16-80 URL-safe characters"))
+                    } else if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image","run_ui_test")) {
+                        fields.put("session_id", JSONObject().put("type", "string").put("description", "Exact active UI session ID"))
+                        fields.put("package_name", JSONObject().put("type", "string").put("description", "Exact session target package"))
+                        if (name == "perform_ui_action") fields.put("snapshot_id", JSONObject().put("type", "string").put("description", "Exact single-use snapshot ID from the latest observation"))
+                        if (name == "perform_ui_action") fields.put("node_id", JSONObject().put("type", "string").put("description", "Exact node ID from the observation"))
+                        if (name == "run_ui_test") fields.put("steps", JSONObject("{\"type\":\"array\",\"description\":\"Each step has operation, selector_type (resource_id, text, description), selector_value. Operations: click, long_click, scroll_forward, scroll_backward, assert_visible, assert_checked, assert_unchecked, assert_enabled, assert_disabled, wait_visible.\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"operation\":{\"type\":\"string\"},\"selector_type\":{\"type\":\"string\"},\"selector_value\":{\"type\":\"string\"}},\"required\":[\"operation\",\"selector_type\",\"selector_value\"]}}"))
+                        if (name == "perform_ui_action") {
+                            fields.put("action", JSONObject().put("type", "string").put("description", "One of click, long_click, scroll_forward, scroll_backward, set_text"))
+                            fields.put("text", JSONObject().put("type","string").put("description", "Synthetic test text for set_text only (1-120 characters); blank editable non-sensitive fields only."))
+                        }
+                    } else fields.put("session_id", JSONObject().put("type", "string").put("description", "Exact session ID returned by queue_ui_session"))
+                }
                 val schema = JSONObject().put("type", "object").put("properties", fields)
                     .put("additionalProperties", false)
                 if(name in incidentTools){
@@ -253,6 +348,15 @@ internal object LocalMcpProtocol {
                     if(name=="capture_health_incident")required.put("package_name")
                     schema.put("required",required)
                 }
+                if (name in deploymentTools) schema.put("required", JSONArray().put("device_id").apply { if (name == "queue_experimental_update") put("apk_url") })
+                if (name in uiSessionTools) schema.put("required", JSONArray().put("device_id").apply {
+                    if (name == "queue_ui_session") { put("package_name"); put("request_id") } else {
+                        put("session_id")
+                        if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image","run_ui_test")) put("package_name")
+                        if (name == "perform_ui_action") { put("snapshot_id"); put("node_id"); put("action") }
+                        if (name == "run_ui_test") put("steps")
+                    }
+                })
                 if (name == "search_logs") schema.put("required", JSONArray().put("query"))
                 if (name in setOf("get_frame_timing", "get_decoder_surface_profile", "get_app_runtime", "get_app_ops",
                         "get_app_services", "get_app_audio_state", "get_app_jobs"))
@@ -283,6 +387,7 @@ internal object LocalMcpProtocol {
                 .put("buffered_logs", MonitorState.logs.value.size)
                 .put("manual_buffered_logs", MonitorState.logs.value.size)
                 .put("mcp_catalog_revision", CATALOG_REVISION)
+                .put("pressure_diagnostics_revision","perfetto-psi-1")
                 .put("mcp_tool_count", names.size)
                 .put("mcp_tool_names", JSONArray(names))
                 .put("logcat_snapshot_max_lines", 2000)
@@ -341,7 +446,7 @@ internal object LocalMcpProtocol {
                 val options = DiagnosticLogcat.parseFor(name, JSONObject())
                 val events = captureReader?.invoke(options) ?: logsReader?.invoke()
                     ?: throw IllegalStateException("Crash capture unavailable")
-                CrashTriageDiagnostics.summarize(events, pkg, MonitorState.packageUids.value,
+                CrashTriageDiagnostics.summarize(events, pkg, MonitorState.diagnosticPackageUids.value.ifEmpty { MonitorState.packageUids.value },
                     args.optInt("limit", 20).coerceIn(1, 50))
             }
             "get_app_ops" -> {
@@ -394,6 +499,7 @@ internal object LocalMcpProtocol {
                         }
                     })
                     .put("cpu", cpu).put("memory", memory).put("battery", battery)
+                    .put("lmkd_evidence",PressureDiagnostics.lmkEvidence(events))
             }
             "get_live_logs", "search_logs", "get_crashes", "get_anrs" -> {
                 val after = args.optLong("after_cursor", 0).coerceAtLeast(0)

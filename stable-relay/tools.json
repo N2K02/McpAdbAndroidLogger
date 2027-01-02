@@ -422,7 +422,7 @@
     ]
   },
   {
-    "description": "Read RAM, swap and kernel PSI memory stall metrics in a bounded on-demand snapshot",
+    "description": "Read RAM, swap and device-wide memory/CPU/I/O PSI; uses bounded on-demand Perfetto fallback if direct procfs access is restricted",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -591,7 +591,7 @@
     ]
   },
   {
-    "description": "Capture bounded contemporaneous Logcat, CPU, memory and battery diagnostics",
+    "description": "Capture bounded sequential Logcat, CPU, memory/PSI, LMKD evidence and battery diagnostics; no causal attribution",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -901,7 +901,7 @@
     ]
   },
   {
-    "description": "Save an explicit bounded selected-app health report with contemporaneous CPU/RAM/battery/thermal evidence",
+    "description": "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -921,6 +921,407 @@
       ]
     },
     "name": "capture_health_incident",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read global APK installation consent, queued requests and installation history",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id"
+      ]
+    },
+    "name": "get_deployment_status",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity. Optional ui_test_steps run after verified installation and launch in the same exclusive lane.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Optional expected installed package name; APK identity is verified"
+        },
+        "apk_url": {
+          "type": "string",
+          "description": "Exact public GitHub release APK URL; any supported release channel"
+        },
+        "ui_test_steps": {
+          "type": "array",
+          "description": "Optional bounded UI test plan to run after verified installation and launch. Requires exact package_name and local UI testing authorization. Only results, not selectors, enter deployment history.",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "selector_type": {
+                "type": "string"
+              },
+              "selector_value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "selector_type",
+              "selector_value"
+            ]
+          }
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "apk_url"
+      ]
+    },
+    "name": "queue_experimental_update",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Reserve one app-scoped UI test session on this phone in FIFO order. This reservation does not grant screen capture or input permission.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact target Android package"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Unique job ID, reused for retries only; 16-80 URL-safe characters"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "package_name",
+        "request_id"
+      ]
+    },
+    "name": "queue_ui_session",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read your own UI session state and queue position. Active session polling renews its bounded idle lease.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact session ID returned by queue_ui_session"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id"
+      ]
+    },
+    "name": "get_ui_session_status",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "End your active UI session or cancel your queued session; the next queued session becomes eligible.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact session ID returned by queue_ui_session"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id"
+      ]
+    },
+    "name": "end_ui_session",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read visible accessibility components in an active authorized same-signer app; returns a fresh snapshot and supported actions, not screenshots or editable text.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name"
+      ]
+    },
+    "name": "observe_ui",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Perform one semantic action on an exact component of a fresh single-use snapshot and return acceptance plus the next observation. Never blindly retry mutations.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        },
+        "snapshot_id": {
+          "type": "string",
+          "description": "Exact single-use snapshot ID from the latest observation"
+        },
+        "node_id": {
+          "type": "string",
+          "description": "Exact node ID from the observation"
+        },
+        "action": {
+          "type": "string",
+          "description": "One of click, long_click, scroll_forward, scroll_backward, set_text"
+        },
+        "text": {
+          "type": "string",
+          "description": "Synthetic test text for set_text only (1-120 characters); blank editable non-sensitive fields only."
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name",
+        "snapshot_id",
+        "node_id",
+        "action"
+      ]
+    },
+    "name": "perform_ui_action",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Launch only the installed authorized session target. Returns launch acceptance and next observation guidance; do not repeat blindly.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name"
+      ]
+    },
+    "name": "launch_ui_app",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Capture only the authorized foreground app window on Android 14 or newer. Requires a safe component hierarchy and returns a bounded MCP image plus metadata.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name"
+      ]
+    },
+    "name": "capture_ui_image",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Run a bounded sequential UI test (1-8 steps) in the active exclusive session. Exact selectors, assertions and semantic actions; stop on first failure. Action tests require a final assertion.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        },
+        "steps": {
+          "type": "array",
+          "description": "Each step has operation, selector_type (resource_id, text, description), selector_value. Operations: click, long_click, scroll_forward, scroll_backward, assert_visible, assert_checked, assert_unchecked, assert_enabled, assert_disabled, wait_visible.",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "selector_type": {
+                "type": "string"
+              },
+              "selector_value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "selector_type",
+              "selector_value"
+            ]
+          }
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name",
+        "steps"
+      ]
+    },
+    "name": "run_ui_test",
     "securitySchemes": [
       {
         "scopes": [

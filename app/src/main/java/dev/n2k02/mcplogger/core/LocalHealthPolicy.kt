@@ -58,6 +58,13 @@ internal object LocalHealthPolicy {
 
     data class Wake(val partial:Map<Int,Long>,val off:Long,val battery:Long,val epoch:Long)
     fun parseWake(raw:String):Wake? {
+        // Same strict parser bounds and fallback; no new reads or timers.
+        val native=BatteryAggregate.parse(raw,true)
+        if(native!=null&&native.battery!=null&&native.epoch!=null&&native.off!=null)
+            return Wake(native.partial,native.off,native.battery,native.epoch)
+        return parseWakeManaged(raw)
+    }
+    internal fun parseWakeManaged(raw:String):Wake? {
         // Only aggregate awl and bt records; never retain per-tag or package data.
         if(raw.isBlank()||raw.length>=65_537||!raw.endsWith("\n"))return null
         val partial=mutableMapOf<Int,Long>()

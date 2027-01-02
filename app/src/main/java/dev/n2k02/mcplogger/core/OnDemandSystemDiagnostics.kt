@@ -17,8 +17,12 @@ internal object OnDemandSystemDiagnostics {
     internal suspend fun <T> serialized(block: suspend () -> T): T = lock.withLock { block() }
     private const val TIMEOUT_MS = 9_000L
     private val serviceRecord = Regex("""ServiceRecord\{[^\n]{0,220}""")
-    private val thermalStatus = Regex("""(?i)(?:Thermal Status|mStatus|status)\s*[:=]\s*(\d{1,2})""")
-    private val temp = Regex("""(?i)(?:Temperature\{[^}]{0,200}\}|(?:cpu|gpu|skin|battery)[^\n]{0,120})""")
+    // A Temperature record has its own mStatus. Only a standalone service
+    // status is evidence of device-wide thermal throttling.
+    private val thermalStatus = Regex("""(?im)^[ \t]*Thermal Status[ \t]*[:=][ \t]*([0-6])[ \t]*\r?$""")
+    private val sensorTypes = listOf("cpu", "gpu", "battery", "skin")
+    private val temp = Regex("""(?i)\bTemperature\{[^}]{0,200}\}""")
+    private val temperatureType=Regex("""(?i)\b(?:mType|type)\s*=\s*(\d{1,2})\b""")
     private val number = Regex("""(?i)(?:mValue=|value=|temperature=|temp=)\s*(-?\d+(?:\.\d+)?)""")
     private fun outputUnavailable(output: String): Boolean {
         val lower = output.trim().lowercase()
@@ -259,31 +263,59 @@ internal object OnDemandSystemDiagnostics {
     internal fun parseThermal(output: String): JSONObject {
         val status = thermalStatus.find(output)?.groupValues?.get(1)?.toIntOrNull()
             ?.takeIf { it in 0..6 }
-        val rows = JSONArray()
+        val readings = mutableListOf<Pair<String,Double>>()
         for (line in output.lineSequence().take(1600)) {
-            val trimmed = line.trim()
-            if (!temp.containsMatchIn(trimmed)) continue
-            val type = when {
-                trimmed.contains("CPU", true) -> "cpu"
-                trimmed.contains("GPU", true) -> "gpu"
-                trimmed.contains("SKIN", true) -> "skin"
-                trimmed.contains("BATTERY", true) -> "battery"
+            for(match in temp.findAll(line).take(64)){
+            val trimmed=match.value
+            val type = when(temperatureType.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()){
+                0 -> "cpu"
+                1 -> "gpu"
+                2 -> "battery"
+                3 -> "skin"
                 else -> continue
             }
             val value = number.find(trimmed)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?.takeIf { it.isFinite() && it in 0.1..180.0 } ?: continue
-            if (rows.length() < 16) rows.put(JSONObject()
-                .put("type", type).put("temperature_c", value))
+            readings.add(type to value)
+            }
+        }
+        // A cold device may legitimately report low values. Only flag CPU/GPU readings
+        // inconsistent with a simultaneously warm battery or skin; do not invent replacements.
+        val warm=readings.any{(type,value)->type in setOf("skin","battery")&&value>=30.0}
+        val rows=JSONArray()
+        val samples = LongArray(readings.size.coerceAtMost(2048) * 2)
+        var count = 0
+        var suspect=0
+        for((type,value) in readings){
+            if(warm&&type in setOf("cpu","gpu")&&value<15.0){suspect++;continue}
+            if (count < samples.size) {
+                samples[count++] = sensorTypes.indexOf(type).toLong()
+                samples[count++] = value.toRawBits()
+            }
+            if(rows.length()<16)rows.put(JSONObject().put("type",type).put("temperature_c",value))
+        }
+        val peaks = NativeLogRows.thermalPeaks(samples.copyOf(count)) ?: LongArray(4).also { result ->
+            for (i in 0 until count step 2) {
+                val kind = samples[i].toInt()
+                result[kind] = maxOf(result[kind], samples[i + 1])
+            }
+        }
+        val peakJson = JSONObject()
+        for (i in peaks.indices) if (peaks[i] != 0L) {
+            peakJson.put(sensorTypes[i], Double.fromBits(peaks[i]))
         }
         return JSONObject().put("status", if (!outputUnavailable(output) &&
             (status != null || rows.length() > 0))
             "ok" else "unavailable")
             .put("thermal_status_code", status ?: JSONObject.NULL)
+            .put("snapshot_max_c", peakJson)
+            .put("summarized_sensor_records", count / 2)
             .put("temperatures", rows)
             .put("zero_or_invalid_temperatures_excluded", true)
+            .put("suspect_temperature_count", suspect)
             .put("source", "dumpsys thermalservice")
             .put("notes", "Thermal status follows Android 0..6 scale when exposed; " +
-                "temperature sensors and throttling levels are OEM dependent. Zero and implausible readings are excluded. " +
+                "temperature sensors and throttling levels are OEM dependent. Zero, invalid and inconsistent cold CPU/GPU readings are excluded. " +
                 "No hardware identifiers or raw dump are returned.")
     }
 }

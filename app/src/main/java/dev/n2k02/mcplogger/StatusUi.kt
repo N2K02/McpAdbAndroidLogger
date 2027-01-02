@@ -10,17 +10,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardStatusChip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /** Status tone mapped onto the n2k02 theme's Material 3 color roles. */
 internal enum class Tone { GOOD, BUSY, BAD, IDLE }
 
+internal fun Tone.dashboardTone(): N2K02DashboardTone = when (this) {
+    Tone.GOOD -> N2K02DashboardTone.GOOD
+    Tone.BUSY -> N2K02DashboardTone.INFO
+    Tone.BAD -> N2K02DashboardTone.ERROR
+    Tone.IDLE -> N2K02DashboardTone.NEUTRAL
+}
+
 internal data class ToneColors(val container: Color, val content: Color, val dot: Color)
 
 @Composable
 internal fun Tone.colors(): ToneColors {
     val c = MaterialTheme.colorScheme
+    if (c.surface.luminance() <= 0.5f) {
+        val tone = dashboardTone().colorsFor(c.surfaceContainerLow)
+        return ToneColors(tone.container, tone.ink, dashboardTone().colorsFor(c.background).surfaceInk)
+    }
     return when (this) {
         Tone.GOOD -> ToneColors(c.primaryContainer, c.onPrimaryContainer, c.primary)
         Tone.BUSY -> ToneColors(c.tertiaryContainer, c.onTertiaryContainer, c.tertiary)
@@ -53,45 +68,16 @@ internal fun tunnelTone(status: String) = when {
 /** Pill badge: colored dot + short label on a tonal container. */
 @Composable
 internal fun StatusBadge(label: String, tone: Tone, modifier: Modifier = Modifier) {
-    val t = tone.colors()
-    Surface(color = t.container, contentColor = t.content, shape = CircleShape,
-        modifier = modifier) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(t.dot))
-            Spacer(Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-    }
+    N2K02DashboardStatusChip(text = label, tone = tone.dashboardTone(),
+        modifier = modifier, compact = true)
 }
 
-/** Icon on a tonal circle, tinted by tone, used as the leading mark of cards. */
-@Composable
-internal fun ToneIcon(icon: ImageVector, tone: Tone) {
-    val t = tone.colors()
-    Surface(color = t.container, contentColor = t.content, shape = CircleShape,
-        modifier = Modifier.size(40.dp)) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
-        }
-    }
-}
 
-/** Card header: tonal icon, title, optional subtitle and a status badge. */
+/** Shared responsive card header: semantic status ink, never a truncated badge. */
 @Composable
 internal fun CardHeader(icon: ImageVector, title: String, tone: Tone,
-    badge: String?, subtitle: String? = null, trailing: @Composable () -> Unit = {}) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        ToneIcon(icon, tone)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
-        if (badge != null) StatusBadge(badge, tone)
-        trailing()
-    }
+    badge: String?, subtitle: String? = null, trailing: (@Composable () -> Unit)? = null) {
+    N2K02DashboardSectionHeader(title = title, icon = icon,
+        tone = tone.dashboardTone(), subtitle = subtitle, status = badge,
+        statusTone = tone.dashboardTone(), compact = true, trailingAction = trailing)
 }

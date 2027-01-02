@@ -708,14 +708,14 @@ private fun LevelMultiSelectMenu(expanded: Boolean, filter: LogViewFilter,
 private fun LogcatEntryCard(event: LogEvent, onCopy: () -> Unit) {
     var expanded by remember(event.id) { mutableStateOf(false) }
     val severity = remember(event.level) { LogSeverity.title(event.level) }
-    val tone = when (event.level) {
-        "F" -> Color(0xFFFF6478)
-        "E" -> Color(0xFFFF8B73)
-        "W" -> Color(0xFFF6C45B)
-        "I" -> Color(0xFF6FD8A4)
-        "D" -> Color(0xFF80BEFF)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = MaterialTheme.colorScheme
+    val severityTone = when (event.level) {
+        "F", "E" -> dev.n2k02.theme.N2K02DashboardTone.ERROR
+        "W" -> dev.n2k02.theme.N2K02DashboardTone.WARN
+        else -> dev.n2k02.theme.N2K02DashboardTone.NEUTRAL
     }
+    val severityColors = severityTone.colorsFor(colors.surface)
+    val tone = severityColors.surfaceInk
     val timestamp = remember(event.epochMillis) {
         SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(event.epochMillis))
     }
@@ -731,13 +731,13 @@ private fun LogcatEntryCard(event: LogEvent, onCopy: () -> Unit) {
     // A single-line summary is always tap-to-expand, with a chevron on every row.
     Row(Modifier.fillMaxWidth()
         .clickable { expanded = !expanded }
-        .heightIn(min = 34.dp)
+        .heightIn(min = 48.dp)
         .padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Surface(shape = RoundedCornerShape(6.dp),
-            color = tone.copy(alpha = 0.17f)) {
-            Text(LogSeverity.code(event.level), color = tone,
+            color = severityColors.container) {
+            Text(LogSeverity.code(event.level), color = severityColors.ink,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
@@ -745,7 +745,7 @@ private fun LogcatEntryCard(event: LogEvent, onCopy: () -> Unit) {
         Text(timestamp, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         Text(safeTag, style = MaterialTheme.typography.labelSmall,
-            color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(0.30f))
         Text(collapsedMessage, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface, maxLines = 1,

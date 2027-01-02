@@ -1,12 +1,26 @@
 #!/usr/bin/env python3
 """Check actual packaged parser ELF segments (not just build flags) and size."""
 import argparse
+import hashlib
 import json
 import pathlib
 import struct
 import zipfile
 
 ABIS = {"arm64-v8a": (183, 2), "x86_64": (62, 2), "armeabi-v7a": (40, 1), "x86": (3, 1)}
+
+# Exact post-packaged AAR f5b2db900457 (verified artifact 18409442562).
+UPDATER_DIGESTS = {
+    "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
+    "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",
+    "x86": "46b53aeadc29e519a34fea9666380f80de8f61c376b1ef94f486fa66e057b554",
+    "x86_64": "10cdb3996e607055c446813022ac005771dfc52da4fa0f96d7038fc9de67e851",
+}
+PARSER_EXPORTS = tuple(b"Java_dev_n2k02_mcplogger_core_NativeLogRows_" + name for name in (
+    b"incidentContextNative", b"batteryAggregateNative", b"pressureReduceNative",
+    b"thermalPeaksNative", b"frameTrendNative"))
+
+UPDATER_SYMBOL = b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan"
 
 
 def verify_elf(data, machine, elf_class):
@@ -40,6 +54,23 @@ def verify_elf(data, machine, elf_class):
     return aligns
 
 
+def verify_updater(z, digests):
+    expected = {f"lib/{abi}/libn2k02_updater_metadata.so" for abi in ABIS}
+    actual = [n for n in z.namelist() if n.startswith("lib/") and
+              n.endswith("/libn2k02_updater_metadata.so")]
+    assert len(actual) == len(expected) and set(actual) == expected, "missing/duplicate shared updater ABI"
+    sizes = {}
+    for abi, (machine, elf_class) in ABIS.items():
+        name = f"lib/{abi}/libn2k02_updater_metadata.so"
+        data = z.read(name)
+        assert hashlib.sha256(data).hexdigest() == digests[abi], f"{abi}: updater JNI not exact reviewed AAR bytes"
+        assert UPDATER_SYMBOL in data, f"{abi}: missing native updater export"
+        aligns = verify_elf(data, machine, elf_class)
+        sizes[abi] = {"bytes": len(data), "apk_compressed_bytes": z.getinfo(name).compress_size,
+                      "pt_load_alignments": aligns}
+    return sizes
+
+
 def total_native_bytes(z):
     libs = [info for info in z.infolist() if info.filename.startswith("lib/") and info.filename.endswith(".so")]
     return {"all_native_uncompressed_bytes": sum(x.file_size for x in libs),
@@ -54,9 +85,12 @@ def measure(apk, baseline=None):
             name = f"lib/{abi}/libn2k02_log_parser.so"
             assert z.namelist().count(name) == 1, f"missing/duplicate {name}"
             info = z.getinfo(name)
-            aligns = verify_elf(z.read(info), machine, elf_class)
+            data = z.read(info)
+            assert all(symbol in data for symbol in PARSER_EXPORTS), f"{abi}: missing diagnostic JNI export"
+            aligns = verify_elf(data, machine, elf_class)
             libs[abi] = {"bytes": info.file_size, "apk_compressed_bytes": info.compress_size, "pt_load_alignments": aligns}
-        result = {"apk_bytes": apk.stat().st_size, "rust_libraries": libs, **total_native_bytes(z),
+        result = {"apk_bytes": apk.stat().st_size, "rust_libraries": libs,
+                  "updater_libraries": verify_updater(z, UPDATER_DIGESTS), **total_native_bytes(z),
                 "rust_payload_uncompressed_bytes": sum(x["bytes"] for x in libs.values()),
                 "rust_payload_compressed_bytes": sum(x["apk_compressed_bytes"] for x in libs.values())}
     if baseline:

@@ -123,10 +123,17 @@ internal object PerformanceDiagnostics {
         var columns: Map<String, Int>? = null
         // Keep only the recent 240 frame records; dumpsys can contain many thousands.
         val samples = ArrayDeque<Pair<Double, Double?>>()
+        // A separate bounded ring holds the latest 90 frames from the last
+        // profile only. Avoid comparing independent windows or flagged frames.
+        val ring = LongArray(180)
+        var next = 0
+        var filled = false
         for (line in text.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.startsWith("Flags,") && trimmed.contains("IntendedVsync") &&
                 trimmed.contains("FrameCompleted")) {
+                next = 0
+                filled = false
                 columns = trimmed.split(",").mapIndexed { i, name -> name.trim() to i }.toMap()
                 continue
             }
@@ -139,11 +146,21 @@ internal object PerformanceDiagnostics {
             val values = trimmed.split(",")
             fun number(name: String): Long? =
                 header[name]?.let { i -> values.getOrNull(i)?.trim()?.toLongOrNull() }
-            if (number("Flags") != 0L) continue
-            val vsync = number("IntendedVsync") ?: continue
-            val end = number("FrameCompleted") ?: continue
+            val vsync = number("IntendedVsync")
+            val end = number("FrameCompleted")
+            if (number("Flags") != 0L || vsync == null || end == null || vsync <= 0L ||
+                end <= vsync || end - vsync > 10_000_000_000L) {
+                next = 0
+                filled = false
+                continue
+            }
             val delta = end - vsync
-            if (delta !in 1L..10_000_000_000L) continue
+            ring[next++] = vsync
+            ring[next++] = delta
+            if (next == ring.size) {
+                next = 0
+                filled = true
+            }
             val gpu = number("GpuCompleted")
             val submit = number("SwapBuffers")
             val latency = if (gpu != null && submit != null && gpu > submit &&
@@ -151,6 +168,10 @@ internal object PerformanceDiagnostics {
             if (samples.size >= 240) samples.removeFirst()
             samples.addLast(delta / 1_000_000.0 to latency)
         }
+        val trend = if (filled) {
+            val ordered = LongArray(ring.size) { ring[(next + it) % ring.size] }
+            NativeLogRows.frameTrend(ordered, (budgetMs * 1_000_000).toLong())
+        } else null
         val recent = samples.toList()
         val times = recent.map { it.first }.sorted()
         val gpuTimes = recent.mapNotNull { it.second }.sorted()
@@ -159,6 +180,12 @@ internal object PerformanceDiagnostics {
             .put("status", if (times.isEmpty()) "no_ui_framestats" else "ok")
             .put("package_name", packageName)
             .put("sample_frames", times.size)
+            .put("frame_trend", if (trend == null) JSONObject.NULL else JSONObject()
+                .put("group_frames", 30)
+                .put("slow_counts", JSONArray().put(trend and 255)
+                    .put(trend ushr 8 and 255).put(trend ushr 16 and 255))
+                .put("slow_share_increased", (trend ushr 24) == 1)
+                .put("scope", "Last profile only. Both later groups must exceed the first by at least 20 percentage points. This does not establish a release regression."))
             .put("frame_budget_ms", round1(budgetMs))
             .put("slow_frames", slower)
             .put("slow_frames_percent", if (times.isEmpty()) JSONObject.NULL

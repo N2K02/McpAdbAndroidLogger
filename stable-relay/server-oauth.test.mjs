@@ -152,7 +152,10 @@ test("real OAuth consent and PKCE work with no phone; authenticated catalog requ
   const { access_token: token } = await tokenReply.json();
   assert.equal((await f.rpc("initialize", token)).status, 200);
   const catalog = await (await f.rpc("tools/list", token)).json();
-  assert.equal(catalog.result.tools.length, 34);
+  assert.equal(catalog.result.tools.length, 44);
+  for (const name of ["queue_ui_session", "get_ui_session_status", "end_ui_session", "observe_ui", "perform_ui_action", "launch_ui_app", "capture_ui_image", "run_ui_test"]) {
+    assert.equal(catalog.result.tools.filter(t => t.name === name).length, 1);
+  }
   assert.ok(catalog.result.tools.slice(1).every(t => t.inputSchema.required.includes("device_id")));
   const list = await (await f.tool("list_devices", {}, token)).json();
   assert.deepEqual(JSON.parse(list.result.content[0].text), { devices: [] });
@@ -175,6 +178,7 @@ test("same OAuth token reaches only the named phone and is not sent to either ph
   const hits = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     hits.push([url.hostname, options.headers.get("Authorization")]);
+    assert.match(options.headers.get("X-Logger-UI-Principal") || "", /^[0-9a-f]{64}$/);
     const msg = JSON.parse(new TextDecoder().decode(options.body));
     assert.equal(msg.params.arguments.device_id, url.hostname.startsWith("pixel") ? idA : idB);
     return Response.json({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify({device_id: msg.params.arguments.device_id}) }] } });

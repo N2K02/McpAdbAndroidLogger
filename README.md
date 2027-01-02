@@ -30,8 +30,8 @@ See [Release channels and cleanup policy](docs/RELEASE_CHANNELS.md) for the roll
 
 ## Components
 
-- **Android app:** Material 3 Expressive via `dev.n2k02:theme:0.1.21`, mRadio-style navigation, Logs, settings and Quit.
-- **In-app updater:** `dev.n2k02:updater:0.1.0-exp-a75ac468a5bf`, Shizuku-scoped stable/experimental channels, shared update UI and signer validation.
+- **Android app:** Material 3 Expressive via `dev.n2k02:theme:0.1.0-exp-bbf520932885`, mRadio-style navigation, Logs, settings and Quit.
+- **In-app updater:** `dev.n2k02:updater:0.1.0-exp-11a68d0c2f74`, Shizuku-scoped stable/experimental channels, shared update UI and signer validation.
 - **Privileged shell:** external Shizuku service and its authorized Binder-backed shell. This app's Shizuku variant does **not** embed an ADB pairing/TCP transport.
 - **Logcat:** on-demand bounded snapshots through Shizuku shell access (no continuous polling), LogFox-inspired parsing, package/UID filtering and crash/ANR detection; read-only.
 - **MCP gateway:** outbound HTTPS ingestion and authenticated Streamable HTTP MCP server. The gateway cannot execute device commands.
@@ -599,7 +599,7 @@ legacy authorization is newest. OAuth secret values remain hidden.
 
 Large on-demand Logcat snapshots can use a small, dependency-free Rust parser (`native/log-parser`) for canonical ASCII epoch/UID rows. Kotlin preserves the original line, timestamp conversion, filtering, crash summaries and redaction; noncanonical/Unicode rows, tiny snapshots and unsupported native ABIs use the existing Kotlin parser. There is no new background collector, privilege or network access. The native component is loaded lazily only when parsing a sufficiently large snapshot, and its memory is bounded to the incoming snapshot plus a fixed maximum number of UTF-16 offset records. It uses `no_std` in production, not an embedded Rust runtime with third-party crates.
 
-Build on Linux/macOS with Rust **1.101.0**, Android NDK **28.2.13676358**, and `aarch64-linux-android`, `x86_64-linux-android`, `armv7-linux-androideabi` and `i686-linux-android` Rust targets. Gradle builds all four APK ABIs’ shared libraries from locked source and packages them in the existing APK. CI runs Rust property tests, required host JNI/Kotlin parity tests and a same-input timing/CPU/JVM-allocation benchmark. The signed APK must contain all four correctly aligned ELF libraries and pass the real emulator Logcat search (including explicit proof it used Rust), startup/layout/Quit and prior stable same-emulator startup comparison. Host allocation figures exclude native scratch; emulator PSS/idle CPU is not physical battery evidence. The APK size and compressed/uncompressed native payload are recorded rather than assumed to shrink.
+Build on Linux/macOS with Rust **1.101.0**, Android NDK **28.2.13676358**, and `aarch64-linux-android`, `x86_64-linux-android`, `armv7-linux-androideabi` and `i686-linux-android` Rust targets. Gradle builds all four APK ABIs’ shared libraries from locked source and packages them in the existing APK. CI runs Rust property tests, required host JNI/Kotlin parity tests and a same-input timing/CPU/JVM-allocation benchmark. The signed APK must contain all four correctly aligned ELF libraries, pass the host and Android unit tests, lint, and signature verification. The emulator Logcat search (including explicit proof it used Rust), startup/layout/Quit and prior stable comparison are available via a manual Build APK workflow dispatch, without publishing a release. Automatic PR and main APK publication does not run emulator tests; prefer physical-phone testing using the logger. Host allocation figures exclude native scratch; emulator PSS/idle CPU is not physical battery evidence. The APK size and compressed/uncompressed native payload are recorded rather than assumed to shrink.
 
 
 ## Private incident reports (experimental)
@@ -609,6 +609,13 @@ The local-only page shows unread, AI-delivered/awaiting-review, and marked-for-d
 reports with expandable structured evidence, delivery/review timestamps, and the
 72-hour deletion eligibility countdown. Viewing a report in the UI does not issue
 an AI receipt, acknowledge a review, or delete it. Counts update on archive changes.
+To manually remove an individual report (unread, AI-read or pending deletion), tap
+**Delete report** on its card and confirm **Delete permanently**. This deletes only
+that local saved report, not Android Logcat, audits or other reports. The archive
+retains a bounded retired-ID marker so the same retained event does not just
+reappear. Cancel leaves the report alone; if deletion cannot be confirmed, the
+app refreshes the list and reports the problem. No remote MCP delete action is
+added. The automatic 72-hour policy remains unchanged.
 Enable **Save private incident reports** and **Automatic local checks** locally,
 or use the existing controls under Logs → Storage.
 Existing manual/authenticated Logcat reads save only bounded structured crash/ANR
@@ -663,3 +670,18 @@ counter-reset and screen-off coverage checks. No app cause is guessed. Missing
 privilege, unavailable counters, charging, screen changes and long gaps suppress
 unsupported conclusions. Six-hour per-category cooldowns limit repeat reports.
 No new wake lock, remote polling, automatic upload or AI invocation is added.
+
+### Privileged pressure diagnostics (experimental)
+
+The existing `get_memory_pressure` tool checks memory, CPU and I/O PSI through shell procfs access first. If any required resource is missing, an explicit request may collect a five-second `linux.sys_stats` Perfetto trace (500 ms cadence), using Android's supported system probes and the existing verified local trace processor. Temporary files are removed after the request; no root, SELinux changes, background trace or raw trace upload is used. `pressure` contains resource-specific counters, `direct_psi_status` preserves procfs errors, and `perfetto_psi_status` reports capture/analysis availability. Perfetto window percentages are measured from cumulative nanosecond counter deltas, not invented rolling averages. The original `psi` field remains the memory resource. Correlation includes bounded LMKD log evidence; device-wide PSI is not proof of app-specific causality. Production firmware support must be verified on-device.
+
+
+The diagnostic parser also batches bounded multi-marker incident correlation, numeric aggregate battery/partial-wakelock counters, and allowlisted Perfetto PSI window reduction. Rust uses ephemeral equality/ordinal keys for incident indexing, and receives only numeric aggregate records or validated PSI samples; Kotlin retains authorization, archive storage, process attribution, redaction, Android shell commands, all report schemas and the managed fallback. No new background tasks or permission changes. Host tests use synthetic fixtures only: JNI included, 2,000 rows with 32 incident markers used 1.14 vs 1.35 MB JVM allocation (similar CPU time); 1,800 synthetic battery counter groups used 2.04 vs 2.74 MB allocation and 0.92 vs 1.14 ms CPU; strict 512-UID wake counters 0.05 vs 0.45 ms and 0.09 vs 0.45 MB; 100 PSI rows 0.15 vs 0.20 ms CPU. These illustrative JVM figures exclude native scratch and do not establish real-phone battery savings. Sparse incident batches stay managed because indexing can cost more than a simple scan. Signed emulator fixtures verify actual native archive context and battery entry points; the optional Perfetto producer depends on the device's supported trace sources.
+
+### Automated APK deployment
+
+See [experimental deployments](docs/experimental-deployments.md) for the local per-app Stable / Experimental / Disabled channel selector, verification requirements, installation history and MCP deployment commands. Stable channel requires a newer release and a verified main-branch APK build; it never downgrades a newer experimental version.
+
+Deployment settings now show searchable installed apps, per-app approval switches, four release channels and independent automatic-check and MCP-triggered modes. See [deployment documentation](docs/experimental-deployments.md) for compatible sources and unattended operation requirements.
+
+APK installations now uses one explicit global consent switch and a direct release APK URL rather than per-app setup. See [installation workflow](docs/experimental-deployments.md).

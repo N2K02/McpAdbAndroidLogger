@@ -40,6 +40,10 @@ import dev.n2k02.updater.N2K02UpdatePage
 import dev.n2k02.updater.N2K02UpdateBadge
 import dev.n2k02.updater.N2K02UpdateBadgedIcon
 import kotlinx.coroutines.launch
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsDivider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,8 +72,14 @@ fun LoggerApp(onQuit: () -> Unit) {
     val foregroundServiceActive by MonitorState.foregroundServiceActive.collectAsState()
     val tunnelStatusTone = if (foregroundServiceActive) tunnelTone(tunnel) else Tone.BAD
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background,
+                ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -81,6 +91,7 @@ fun LoggerApp(onQuit: () -> Unit) {
                                 Page.MCP_AUDITS -> Icons.Rounded.ManageSearch
                                 Page.LOGS -> Icons.Rounded.Terminal
                                 Page.LOCAL_ISSUES -> Icons.Rounded.ReportProblem
+                                Page.DEPLOYMENTS -> Icons.Rounded.Download
                                 Page.UPDATES -> Icons.Rounded.SystemUpdate
                             }, null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
@@ -109,7 +120,7 @@ fun LoggerApp(onQuit: () -> Unit) {
             )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                 NavigationBarItem(selected = LoggerNavigation(page, subpageParent).homeSelected,
                     onClick = { navigateTo(Page.HOME) },
                     icon = { Icon(Icons.Rounded.Home, null) }, label = { Text("Home") })
@@ -134,19 +145,33 @@ fun LoggerApp(onQuit: () -> Unit) {
             Page.HOME -> HomePage(Modifier.padding(padding),
                 onAdb = { navigateTo(Page.SHIZUKU) }, onMcp = { navigateTo(Page.BRIDGE) },
                 onIssues = { navigateTo(Page.LOCAL_ISSUES) })
-            Page.SETTINGS -> Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
-                SettingsRow("Connection", "Choose ADB or Shizuku and manage access",
-                    Icons.Rounded.SettingsInputAntenna) { navigateTo(Page.SHIZUKU) }
-                SettingsRow("MCP connection", "Local MCP server and secure public tunnel",
-                    Icons.Rounded.Cloud) { navigateTo(Page.BRIDGE) }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                SettingsRow("Local issues", "Saved evidence, AI review and deletion status",
-                    Icons.Rounded.ReportProblem) { navigateTo(Page.LOCAL_ISSUES) }
-                ListItem(headlineContent = { Text("About & updates") },
-                    supportingContent = { Text("Stable and experimental APK updates") },
-                    leadingContent = { Icon(Icons.Rounded.SystemUpdate, null) },
-                    trailingContent = { N2K02UpdateBadge(status) },
-                    modifier = Modifier.clickable { navigateTo(Page.UPDATES) })
+            Page.SETTINGS -> Column(
+                Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                N2K02SettingsGroup("Connection & access") {
+                    SettingsRow("Connection", "Choose ADB or Shizuku and manage access",
+                        Icons.Rounded.SettingsInputAntenna) { navigateTo(Page.SHIZUKU) }
+                    N2K02SettingsDivider()
+                    SettingsRow("MCP connection", "Local MCP server and secure public tunnel",
+                        Icons.Rounded.Cloud) { navigateTo(Page.BRIDGE) }
+                    N2K02SettingsDivider()
+                    SettingsRow("AI UI testing", "Authorize or stop automatic app testing in Android", Icons.Rounded.Settings) {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                }
+                N2K02SettingsGroup("Diagnostics") {
+                    SettingsRow("Local issues", "Saved evidence, AI review and deletion status",
+                        Icons.Rounded.ReportProblem) { navigateTo(Page.LOCAL_ISSUES) }
+                }
+                N2K02SettingsGroup("App") {
+                    SettingsRow("APK installations", "MCP installation permission and history", Icons.Rounded.Download) { navigateTo(Page.DEPLOYMENTS) }
+                    N2K02SettingsDivider()
+                    N2K02SettingsRow(title = "About & updates",
+                        subtitle = "Stable and experimental APK updates", icon = Icons.Rounded.SystemUpdate,
+                        onClick = { navigateTo(Page.UPDATES) }, trailing = { N2K02UpdateBadge(status) })
+                }
             }
             Page.SHIZUKU -> Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
                 ConnectionSettingsPage()
@@ -155,6 +180,7 @@ fun LoggerApp(onQuit: () -> Unit) {
             Page.MCP_AUDITS -> McpAuditsScreen(Modifier.padding(padding))
             Page.LOGS -> LogsPage(Modifier.padding(padding)) { navigateTo(Page.LOCAL_ISSUES) }
             Page.LOCAL_ISSUES -> LocalIssuesScreen(Modifier.padding(padding))
+            Page.DEPLOYMENTS -> DeploymentSettingsPage(Modifier.padding(padding))
             Page.UPDATES -> {
                 val experiment by LiveUpdater.experimentalEnabled.collectAsState()
                 N2K02UpdatePage(
@@ -170,11 +196,7 @@ fun LoggerApp(onQuit: () -> Unit) {
 @Composable
 private fun SettingsRow(title: String, subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    ListItem(headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle) },
-        leadingContent = { Icon(icon, contentDescription = null) },
-        trailingContent = { Icon(Icons.Rounded.ChevronRight, null) },
-        modifier = Modifier.clickable(onClick = onClick))
+    N2K02SettingsRow(title = title, subtitle = subtitle, icon = icon, onClick = onClick)
 }
 
 @Composable
@@ -251,8 +273,8 @@ private fun BridgePage(modifier: Modifier) {
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CardHeader(Icons.Rounded.Cloud, "MCP server", tone, publicStatus)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -297,15 +319,15 @@ private fun BridgePage(modifier: Modifier) {
                 }
             }
         }
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CardHeader(Icons.Rounded.Link, "AI connections", Tone.IDLE, null)
                 for ((provider, label, url) in listOf(
                     Triple("chatgpt", "ChatGPT", "https://chatgpt.com/plugins"),
                     Triple("claude", "Claude", "https://claude.ai/new#customize/connectors/yours"))) {
                     val state = McpConnectionCardPolicy.providerState(provider, online,
                         aiConnections.cloudOAuth, aiConnections.connected, legacyProviders)
-                    Row(Modifier.fillMaxWidth().clickable { openClient(url) }.padding(vertical = 8.dp),
+                    Row(Modifier.fillMaxWidth().clickable { openClient(url) }.heightIn(min = 48.dp).padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.SmartToy, contentDescription = null,
@@ -345,8 +367,8 @@ private fun BridgePage(modifier: Modifier) {
                 }
             }
         }
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CardHeader(Icons.Rounded.Settings, "Server settings", Tone.IDLE, null)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Start MCP on boot", modifier = Modifier.weight(1f))

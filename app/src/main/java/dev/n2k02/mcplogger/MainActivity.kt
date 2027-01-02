@@ -14,6 +14,7 @@ import dev.n2k02.mcplogger.core.BridgeClient
 import dev.n2k02.mcplogger.core.LogMonitorService
 import dev.n2k02.mcplogger.core.MonitorState
 import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.N2K02DashboardTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -43,7 +44,7 @@ class MainActivity : ComponentActivity() {
                 AdbCoordinator.connect(this@MainActivity)
         }
         setContent {
-            N2K02Theme { LoggerApp(
+            N2K02Theme { N2K02DashboardTheme(coolDarkPalette = true) { LoggerApp(
                 onQuit = {
                     // Persist intent before dispatch so queued recovery cannot undo Quit.
                     LogMonitorService.quitLifecycle.requestQuit()
@@ -56,7 +57,7 @@ class MainActivity : ComponentActivity() {
                         .setAction(LogMonitorService.QUIT))
                     finishAndRemoveTask()
                 }
-            ) }
+            ) } }
         }
     }
     override fun onResume() {

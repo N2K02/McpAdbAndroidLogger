@@ -1,3 +1,5 @@
 <resources>
     <string name="pairing_accessibility_description">Optionally read the six-digit wireless ADB pairing code from Android Settings only. No other app screens are scanned.</string>
+    <string name="ui_automation_label">N2K02 UI testing</string>
+    <string name="ui_automation_description">Allow authenticated AI testing of visible components in apps signed by the same developer. Allows app-window screenshots and synthetic test text in blank fields. No password fields or arbitrary gestures. Disable here at any time.</string>
 </resources>

@@ -2,6 +2,8 @@ import unittest
 from xml.etree.ElementTree import Element
 from unittest.mock import patch
 import urllib.error
+import tempfile
+from pathlib import Path
 
 import reliability_smoke as smoke
 
@@ -66,6 +68,61 @@ class ReliabilityContracts(unittest.TestCase):
         self.assertEqual(smoke.probe(), "other")
         request.side_effect = urllib.error.URLError("connection refused")
         self.assertEqual(smoke.probe(), "closed")
+
+
+    def test_updater_runtime_never_selects_download_or_foreign_button(self):
+        package = "dev.n2k02.mcplogger"
+        target = node("Check for updates", (5, 5, 100, 40))
+        target.set("package", package)
+        target.set("enabled", "true")
+        target.set("clickable", "true")
+        decorative = node("Check for updates", (15, 45, 115, 95))
+        decorative.set("package",package); decorative.set("enabled","true")
+        foreign = node("Check for updates", (5, 50, 100, 80))
+        foreign.set("package", "other")
+        foreign.set("enabled", "true")
+        download = node("Download update", (5, 90, 100, 120))
+        download.set("package", package)
+        download.set("enabled", "true")
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(smoke, "OUT", Path(d)), patch.object(smoke.ui, "adb",
+                    side_effect=["", "Rust metadata array scan active"]), patch.object(smoke.ui, "nodes",
+                    return_value=[foreign, download, decorative,target]), patch.object(smoke.ui, "tap") as tap:
+                smoke.verify_updater_native(package)
+                tap.assert_called_once_with(target)
+                self.assertTrue((Path(d) / "updater-native-active.txt").exists())
+            (Path(d) / "updater-native-active.txt").unlink()
+            with patch.object(smoke, "OUT", Path(d)), patch.object(smoke.ui, "adb", return_value=""),                     patch.object(smoke.ui, "nodes", return_value=[foreign, download]),                     patch.object(smoke, "await_state", side_effect=AssertionError("no marker")),                     patch.object(smoke.ui, "tap") as tap:
+                with self.assertRaises(AssertionError):
+                    smoke.verify_updater_native(package)
+                tap.assert_not_called()
+
+    def test_check_button_ancestor_and_decorative_title_are_disambiguated(self):
+        package="dev.n2k02.mcplogger"
+        header=node("Check for updates",(5,5,300,40));header.set("package",package);header.set("enabled","true")
+        button=node("",(5,80,300,150));button.set("package",package)
+        button.set("clickable","true");button.set("enabled","true")
+        leaf=node("Check for updates",(10,95,220,125));leaf.set("package",package);button.append(leaf)
+        self.assertIs(button,smoke.updater_check_action([header,button,leaf],package))
+        self.assertIsNone(smoke.updater_check_action([header],package))
+        button.set("enabled","false")
+        self.assertIsNone(smoke.updater_check_action([header,button,leaf],package))
+
+    def test_updater_evidence_before_logcat_clear_requires_actual_package_pid(self):
+        import os
+        previous=os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                os.chdir(d)
+                with patch.object(smoke.ui,"adb",side_effect=["123", "no native marker"]) as adb:
+                    self.assertFalse(smoke.ui.preserve_updater_evidence("dev.n2k02.mcplogger"))
+                    self.assertFalse(Path("ui-tour/updater-native-active.txt").exists())
+                    self.assertIn("--pid=123",adb.call_args.args)
+                with patch.object(smoke.ui,"adb",side_effect=["123","Rust metadata object scan active"]):
+                    self.assertTrue(smoke.ui.preserve_updater_evidence("dev.n2k02.mcplogger"))
+                    self.assertTrue(Path("ui-tour/updater-native-active.txt").exists())
+            finally:
+                os.chdir(previous)
 
 
 if __name__ == "__main__":

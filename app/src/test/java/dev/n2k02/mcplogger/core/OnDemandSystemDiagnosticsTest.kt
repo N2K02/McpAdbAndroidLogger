@@ -49,6 +49,23 @@ class OnDemandSystemDiagnosticsTest {
         assertEquals(0, result.getInt("running_hints"))
     }
 
+    @Test fun sensorStatusCannotOverrideDeviceStatusOrHidePeaksAfterDisplayCap() {
+        val sensor = "Temperature{mValue=49.0, mType=0, mStatus=4}"
+        val lone = OnDemandSystemDiagnostics.parseThermal(sensor)
+        assertTrue(lone.isNull("thermal_status_code"))
+        val input = List(18) { sensor }.joinToString("\n") +
+            "\n  Thermal Status: 1\nTemperature{mValue=75.25, mType=0, mStatus=3}" +
+            "\nTemperature{mValue=39.5, mType=2, mStatus=0}"
+        val result = OnDemandSystemDiagnostics.parseThermal(input)
+        assertEquals(1, result.getInt("thermal_status_code"))
+        assertEquals(16, result.getJSONArray("temperatures").length())
+        assertEquals(20, result.getInt("summarized_sensor_records"))
+        val peaks = result.getJSONObject("snapshot_max_c")
+        assertEquals(75.25, peaks.getDouble("cpu"), 0.0)
+        assertEquals(39.5, peaks.getDouble("battery"), 0.0)
+        assertFalse(peaks.has("gpu"))
+    }
+
     @Test fun thermalReportHasStatusAndLimitedSafeTemperatures() {
         val result = OnDemandSystemDiagnostics.parseThermal("""
             Thermal Status: 3
@@ -65,6 +82,25 @@ class OnDemandSystemDiagnosticsTest {
                 .getString("status"))
     }
 
+    @Test fun thermalUsesActualSensorTypeAndAllRecordsOnOneLine(){
+        val data=OnDemandSystemDiagnostics.parseThermal("Temperature{mName=cpu_skin, mValue=34.0, mType=3}, Temperature{mName=cpu, mValue=53.0, mType=0}, CoolingDevice{mName=cpu, mValue=10, mType=0}")
+        val rows=data.getJSONArray("temperatures")
+        assertEquals(2,rows.length())
+        assertEquals("skin",rows.getJSONObject(0).getString("type"))
+        assertEquals("cpu",rows.getJSONObject(1).getString("type"))
+    }
+    @Test fun thermalFlagsColdProcessorReadingsOnlyWhenDeviceIsWarm(){
+        val hot=OnDemandSystemDiagnostics.parseThermal("""
+            Thermal Status: 1
+            Temperature{mName=cpu0, mValue=10.0, mType=0}
+            Temperature{mName=battery0, mValue=39.0, mType=2}
+            Temperature{mName=cpu1, mValue=55.0, mType=0}
+        """.trimIndent())
+        assertEquals(1,hot.getInt("suspect_temperature_count"))
+        assertEquals(2,hot.getJSONArray("temperatures").length())
+        val cold=OnDemandSystemDiagnostics.parseThermal("Temperature{mName=cpu0, mValue=10.0, mType=0}")
+        assertEquals(1,cold.getJSONArray("temperatures").length())
+    }
     @Test fun thermalIgnoresZeroAndInvalidPlaceholderMeasurements() {
         val result = OnDemandSystemDiagnostics.parseThermal("""
             Thermal Status: 1
@@ -99,7 +135,7 @@ class OnDemandSystemDiagnosticsTest {
         val tools = LocalMcpProtocol.execute(JSONObject(
             """{"jsonrpc":"2.0","method":"tools/list","id":1}"""))!!
             .getJSONObject("result").getJSONArray("tools")
-        assertEquals(33, tools.length())
+        assertEquals(LocalMcpProtocol.builtInToolNames().size, tools.length())
         val catalog = (0 until tools.length()).map { tools.getJSONObject(it) }
         for (name in names) {
             val schema = catalog.single { it.getString("name") == name }

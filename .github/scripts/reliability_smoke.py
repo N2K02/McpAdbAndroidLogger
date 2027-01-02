@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 import ui_tour as ui
+from neutral_screenshot import assert_neutral_dark, assert_system_selected, platform_roles, two_system_palettes
 
 OUT = pathlib.Path("ui-tour")
 BASE = "http://127.0.0.1:18765"
@@ -100,6 +101,57 @@ def capture_layout(title, name, package):
                 raise
             time.sleep(0.4)
     shot(name, w, h)
+
+
+def updater_check_action(tree, package):
+    """The Updates page has both a descriptive card and an actual Check
+    button with identical text. Resolve only a unique owned actionable node,
+    never a decorative label, foreign window, Download or Install."""
+    parents = {child: parent for parent in tree for child in parent}
+    matches = set()
+    for n in tree:
+        if n.get("package") != package or "Check for updates" not in (
+                n.get("text"), n.get("content-desc")):
+            continue
+        candidate=n
+        while candidate is not None and candidate.get("package")==package:
+            if candidate.get("clickable")=="true":
+                if candidate.get("enabled")=="true":
+                    rect=bounds(candidate)
+                    if rect[0]<rect[2] and rect[1]<rect[3]:
+                        matches.add(candidate)
+                break
+            candidate=parents.get(candidate)
+    return next(iter(matches)) if len(matches)==1 else None
+
+
+def verify_updater_native(package):
+    """Require real signed consumer execution, retry only a real Check action.
+    No test marker can stand in for the native scanner; never download/install."""
+    marker = OUT / "updater-native-active.txt"
+    pattern = r"Rust metadata (?:array|object) scan active"
+    def observed():
+        return marker.exists() or bool(re.search(pattern, ui.adb("logcat", "-d", "-s", "N2K02Updater")))
+    if not observed():
+        # A failed automatic metadata request may show both a card heading
+        # and a button. Only the single enabled action is safe.
+        failure=None
+        for attempt in range(2):
+            target=updater_check_action(ui.nodes(),package)
+            if target is None:
+                failure=AssertionError("No unique owned enabled Check for updates action")
+                break
+            ui.tap(target)
+            try:
+                await_state(observed, 45, "Signed shared updater native metadata scanner did not execute")
+                failure=None
+                break
+            except AssertionError as exc:
+                failure=exc
+        if failure is not None:
+            raise failure
+    marker.write_text("Signed updater metadata scanner active\n")
+    print("PASS: actual signed consumer executed Rust updater metadata scan")
 
 
 def service_count(raw, package):
@@ -191,28 +243,74 @@ def main(package):
     ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("About & updates")
     capture_layout("About & updates", "reliability-updates", package)
-    # Large text screenshot and semantic containment check. Restore emulator
-    # state even on failure; screenshot is a visual baseline, not WCAG proof.
+    verify_updater_native(package)
+    # Signed app screenshots: explicit system dark with large text,
+    # and normal system light. Restore both settings even on failure.
+    old_night = re.search(r"Night mode:\s*(auto|yes|no)", ui.adb("shell", "cmd", "uimode", "night"))
+    assert old_night, "unrecognized emulator night-mode setting"
     try:
+        ui.adb("shell", "cmd", "uimode", "night", "yes")
         ui.adb("shell", "settings", "put", "system", "font_scale", "1.3")
-        time.sleep(2)
+        time.sleep(3)
+        tap_nav("Home", package)
+        capture_layout("Home", "reliability-home-dark-large", package)
         tap_nav("Settings", package)
         capture_layout("Settings", "reliability-settings-font130", package)
-    finally:
+        tap_nav("Logs", package)
+        capture_layout("Android Logcat", "reliability-logs-dark-large", package)
+        tap_nav("Audits", package)
+        capture_layout("MCP audits", "reliability-audits-dark-large", package)
+
         if old_scale == "null":
             ui.adb("shell", "settings", "delete", "system", "font_scale")
         else:
             ui.adb("shell", "settings", "put", "system", "font_scale", old_scale)
         time.sleep(2)
-    old_night = re.search(r"Night mode:\s*(auto|yes|no)", ui.adb("shell", "cmd", "uimode", "night"))
-    assert old_night, "unrecognized emulator night-mode setting"
-    try:
-        for night in ("yes", "no"):
-            ui.adb("shell", "cmd", "uimode", "night", night)
-            time.sleep(2)
-            tap_nav("Settings", package)
-            capture_layout("Settings", f"reliability-settings-night-{night}", package)
+        tap_nav("Settings", package)
+        capture_layout("Settings", "reliability-settings-night-yes", package)
+        tap("Local issues")
+        capture_layout("Local issues", "reliability-local-issues-dark", package)
+        ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("Connection")
+        capture_layout("Connection", "reliability-connection-dark", package)
+        ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("MCP connection")
+        capture_layout("MCP connection", "reliability-mcp-dark", package)
+        ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("About & updates")
+        capture_layout("About & updates", "reliability-updates-dark", package)
+        roles = platform_roles(package)
+        for name in ("reliability-home-dark-large", "reliability-settings-font130",
+                     "reliability-settings-night-yes", "reliability-local-issues-dark",
+                     "reliability-connection-dark", "reliability-mcp-dark"):
+            assert_neutral_dark(OUT / (name + ".png"), platform=roles,
+                require_selected=name in ("reliability-home-dark-large","reliability-settings-font130"))
+        for name in ("reliability-logs-dark-large", "reliability-audits-dark-large",
+                     "reliability-updates-dark"):
+            assert_neutral_dark(OUT / (name + ".png"), require_group=False, platform=roles)
+
+        ui.adb("shell", "cmd", "uimode", "night", "no")
+        time.sleep(3)
+        tap_nav("Home", package)
+        capture_layout("Home", "reliability-home-light", package)
+        tap_nav("Settings", package)
+        capture_layout("Settings", "reliability-settings-night-no", package)
+        roles = platform_roles(package)
+        assert_system_selected(OUT / "reliability-home-light.png",roles)
+        assert_system_selected(OUT / "reliability-settings-night-no.png",roles)
+        def palette_capture(index):
+            ui.adb("shell","am","start","-W","-n",package+"/.MainActivity")
+            await_state(lambda: app_resumed(package),15,"Logger did not resume after palette change")
+            tap_nav("Home",package)
+            name=f"reliability-system-palette-{index}"
+            capture_layout("Home",name,package)
+            return OUT/(name+".png")
+        two_system_palettes(package,palette_capture)
     finally:
+        if old_scale == "null":
+            ui.adb("shell", "settings", "delete", "system", "font_scale")
+        else:
+            ui.adb("shell", "settings", "put", "system", "font_scale", old_scale)
         ui.adb("shell", "cmd", "uimode", "night", old_night.group(1))
         time.sleep(2)
     tap_nav("Home", package)

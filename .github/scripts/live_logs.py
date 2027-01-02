@@ -11,6 +11,7 @@ from collections import Counter
 
 import ui_tour as ui
 import native_profile as profile
+import reliability_smoke as reliability
 
 SOURCE = Path("app/src/main/java/dev/n2k02/mcplogger/core/DiagnosticLogcat.kt")
 
@@ -131,6 +132,7 @@ def one_app():
 
 crash_history()
 one_app()
+ui.preserve_updater_evidence(PKG)
 ui.adb("logcat", "-c", check=False)
 ui.adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
 tap("Settings")
@@ -223,6 +225,22 @@ try:
         print("Archive diagnostics:",ui.adb("logcat","-d","-s","LoggerIncident:I","*:S")[-2000:])
         raise AssertionError("No retained signed-app incident report")
     item=next(r for r in lst["reports"] if r["kind"]=="java_crash" and r["signature"]=="java.lang.IllegalStateException")
+    # A separate synthetic burst exercises the bounded node correlation of
+    # the actual signed archive path, without changing the smart-summary fixture.
+    ui.adb("shell","for i in $(seq 1 300); do log -p e -t LiveContext synthetic row $i; done; "
+           "for i in $(seq 1 16); do log -p e -t libc Fatal signal 6 synthetic marker $i; done")
+    call("get_live_logs",{"device_id":device,"limit":10})
+    assert "Native incident context batch active" in ui.adb("logcat","-d","-s","LoggerRust:I","*:S"),"Signed incident capture did not run native context indexing"
+    battery=call("get_battery_diagnostics",{"device_id":device})
+    assert "on_battery_ms_since_charge" in battery,"Missing signed battery diagnostic result"
+    assert "Native battery aggregate parser active" in ui.adb("logcat","-d","-s","LoggerRust:I","*:S"),"Signed battery diagnostic did not run native aggregation"
+    print("PASS: signed native incident context and battery aggregation, preserving diagnostic schema")
+    thermal=call("get_thermal_state",{"device_id":device})
+    assert "snapshot_max_c" in thermal and "thermal_status_code" in thermal, "Signed thermal diagnostic schema missing"
+    assert isinstance(thermal["snapshot_max_c"],dict)
+    assert thermal["status"] in ("ok","unavailable")
+    print("PASS: signed thermal diagnostics schema; missing emulator sensors remain unknown")
+
     args={"device_id":device,"report_id":item["id"]}
     read=call("read_incident_report",args)
     assert read["evidence"]["signature"]=="java.lang.IllegalStateException"
@@ -241,20 +259,21 @@ try:
     assert marked.get("read_at_ms",0)>0,"AI delivery timestamp missing"
     tap("Settings")
     tap("Local issues")
-    until("issue archive overview is visible","Incident overview",15)
+    until("issue archive overview is visible","Saved issues",15)
     for _ in range(5):
-        if ui.find("Pending deletion") is not None: break
+        if ui.find("Reviewed") is not None: break
         ui.scroll()
-    tap("Pending deletion")
+    tap("Reviewed")
     for _ in range(5):
-        if ui.find("Marked for deletion") is not None: break
+        if ui.find("Reviewed by AI") is not None: break
         ui.scroll()
-    until("acknowledged incident is marked for deletion in the actual UI","Marked for deletion",15)
+    until("acknowledged incident is marked for deletion in the actual UI","Reviewed by AI",15)
     tap("App crash")
+    tap("Technical details")
     for _ in range(5):
-        if any("AI received:" in label for label in labels()): break
+        if any("AI read:" in label for label in labels()): break
         ui.scroll()
-    until("expanded local report shows AI delivery time","AI received:",15)
+    until("expanded local report shows AI delivery time","AI read:",15)
     ui.adb("shell","input","keyevent","KEYCODE_BACK")
     print("PASS: signed authenticated incident full-read receipt, idempotent review, 72h grace and retained evidence")
     # The triage endpoint deliberately reads the crash/history buffers, not
@@ -282,6 +301,76 @@ try:
     ui.adb("shell","input","keyevent","KEYCODE_HOME")
     ui.adb("shell","am","start","-W","-n",PKG+"/.MainActivity")
     print("PASS: signed authenticated crash triage via Rust aggregation")
+
+    prior_night=re.search(r"Night mode:\s*(auto|yes|no)",ui.adb("shell","cmd","uimode","night"))
+    assert prior_night,"Unrecognized disposable emulator night setting"
+    try:
+        ui.adb("shell","cmd","uimode","night","yes")
+        time.sleep(3)
+        # A theme change after the disposable Settings crash can return to
+        # Launcher and recreate Logger. Explicitly reopen and check its own
+        # resumed activity and navigation instead of tapping a foreign surface.
+        for attempt in range(3):
+            launch=ui.adb("shell","am","start","-W","-n",PKG+"/.MainActivity")
+            assert "Status: ok" in launch,"Could not reopen signed Logger after theme change"
+            try:
+                reliability.await_state(lambda: reliability.app_resumed(PKG),10,
+                                        "Logger was not resumed after theme change")
+                reliability.tap_nav("Settings",PKG)
+                break
+            except AssertionError:
+                if attempt==2: raise
+                time.sleep(1)
+        # Owner-only local individual deletion on the same disposable synthetic
+        # report. Use the pending filter (one reviewed fixture); first Cancel,
+        # prove the report and unchanged eligibility remain, then Delete. The
+        # real crash-triage fixture above must supply another actual saved report.
+        before_delete=call("list_incident_reports",{"device_id":device,"limit":25})
+        previous={r["id"]:r for r in before_delete["reports"]}
+        assert item["id"] in previous
+        assert len(previous)>=2 and before_delete["count"]==len(previous), "Must prove preservation of at least one real unrelated synthetic saved report"
+        assert sum(r["status"]=="pending_deletion" for r in previous.values())==1, "Ambiguous synthetic deletion target"
+        tap("Local issues")
+        until("local archive restored","Saved issues",15)
+        for _ in range(5):
+            if ui.find("Reviewed") is not None: break
+            ui.scroll()
+        tap("Reviewed")
+        for _ in range(5):
+            if ui.find("App crash") is not None: break
+            ui.scroll()
+        tap("App crash")
+        for _ in range(5):
+            if ui.find("Delete report") is not None: break
+            ui.scroll()
+        tap("Delete report")
+        until("explicit single-report deletion confirmation","Delete saved report?",10)
+        Path("ui-tour/manual-delete-confirmation.png").write_bytes(ui.adb("exec-out","screencap","-p",binary=True))
+        tap("Cancel")
+        assert call("ack_incident_review",ackargs)["delete_eligible_at_ms"]==marked["delete_eligible_at_ms"]
+        assert "evidence" in call("read_incident_report",args),"Cancel accidentally removed the retained report"
+        tap("Delete report")
+        until("manual deletion confirmation reopened","Delete saved report?",10)
+        tap("Delete permanently")
+        for _ in range(15):
+            after_delete=call("list_incident_reports",{"device_id":device,"limit":25})
+            remaining={r["id"]:r for r in after_delete["reports"]}
+            if item["id"] not in remaining:break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("Confirmed local deletion did not remove selected synthetic report")
+        assert after_delete["count"]==before_delete["count"]-1, "Manual operation must remove exactly one saved report"
+        for rid, prior in previous.items():
+            if rid!=item["id"]:
+                assert rid in remaining,"Confirmed single deletion removed an unrelated report"
+                assert remaining[rid]==prior,"Unrelated report metadata or review state changed"
+        until("filtered local list refreshes to empty","No matching issues",15)
+        Path("ui-tour/manual-delete-done.png").write_bytes(ui.adb("exec-out","screencap","-p",binary=True))
+        ui.adb("shell","input","keyevent","KEYCODE_BACK")
+        print("PASS: signed local report deletion Cancel preserved receipt/grace; confirmation removed only selected report, preserved "+str(len(previous)-1)+" unrelated report(s), and refreshed UI")
+    finally:
+        ui.adb("shell","cmd","uimode","night",prior_night.group(1))
+        time.sleep(3)
 
 finally:
     ui.adb("forward","--remove","tcp:18765",check=False)
