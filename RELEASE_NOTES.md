@@ -7,6 +7,8 @@
 - Improved: Error details use a neutral panel instead of a large colored warning background.
 - Improved: Status icons keep meaningful system accents while the text uses readable theme-matched colors.
 
+- Added: Device-side FIFO UI test session reservations with bounded expiry, ownership and cancellation; screen interaction remains unavailable.
+
 ## Stable
 - Added: Delete a single saved local issue with confirmation, without clearing Android Logcat or other reports.
 - Improved: Crash and ANR attribution, structured evidence and diagnostic processing, with safe fallback on unsupported devices.
@@ -14,5 +16,3 @@
 - Improved: Frame timing diagnostics flag sustained slowdowns within a single measured capture.
 - Changed: Neutral charcoal surfaces and grouped Settings adapt the controls to the system theme.
 - Improved: Update metadata validation, download handling and neutral update panels with system accents.
-
-- Add device-side FIFO UI test session reservations with bounded expiry, ownership and cancellation; screen interaction remains unavailable.
