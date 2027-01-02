@@ -259,20 +259,21 @@ try:
     assert marked.get("read_at_ms",0)>0,"AI delivery timestamp missing"
     tap("Settings")
     tap("Local issues")
-    until("issue archive overview is visible","Incident overview",15)
+    until("issue archive overview is visible","Saved issues",15)
     for _ in range(5):
-        if ui.find("Pending deletion") is not None: break
+        if ui.find("Reviewed") is not None: break
         ui.scroll()
-    tap("Pending deletion")
+    tap("Reviewed")
     for _ in range(5):
-        if ui.find("Marked for deletion") is not None: break
+        if ui.find("Reviewed by AI") is not None: break
         ui.scroll()
-    until("acknowledged incident is marked for deletion in the actual UI","Marked for deletion",15)
+    until("acknowledged incident is marked for deletion in the actual UI","Reviewed by AI",15)
     tap("App crash")
+    tap("Technical details")
     for _ in range(5):
-        if any("AI received:" in label for label in labels()): break
+        if any("AI read:" in label for label in labels()): break
         ui.scroll()
-    until("expanded local report shows AI delivery time","AI received:",15)
+    until("expanded local report shows AI delivery time","AI read:",15)
     ui.adb("shell","input","keyevent","KEYCODE_BACK")
     print("PASS: signed authenticated incident full-read receipt, idempotent review, 72h grace and retained evidence")
     # The triage endpoint deliberately reads the crash/history buffers, not
@@ -330,11 +331,15 @@ try:
         assert len(previous)>=2 and before_delete["count"]==len(previous), "Must prove preservation of at least one real unrelated synthetic saved report"
         assert sum(r["status"]=="pending_deletion" for r in previous.values())==1, "Ambiguous synthetic deletion target"
         tap("Local issues")
-        until("local archive restored","Incident overview",15)
+        until("local archive restored","Saved issues",15)
         for _ in range(5):
-            if ui.find("Pending deletion") is not None: break
+            if ui.find("Reviewed") is not None: break
             ui.scroll()
-        tap("Pending deletion")
+        tap("Reviewed")
+        for _ in range(5):
+            if ui.find("App crash") is not None: break
+            ui.scroll()
+        tap("App crash")
         for _ in range(5):
             if ui.find("Delete report") is not None: break
             ui.scroll()

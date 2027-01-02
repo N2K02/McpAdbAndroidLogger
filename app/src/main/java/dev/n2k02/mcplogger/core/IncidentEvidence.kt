@@ -106,7 +106,19 @@ internal object IncidentEvidence {
                     (normal!=null&&method.startsWith(pkg+".")||obfuscated!=null&&obfuscated.groupValues[2]==pkg))
                     method+":"+m.groupValues[3] else null
                 }.distinct().take(12) else emptyList()
-            val id=digest("$kind|${e.epochMillis}|${identity}|${e.pid}")
+            // The surrounding rows are transient; retain only same-process counts
+            // in a bounded time window, never arbitrary message text.
+            val related=if(kind!="anr"){
+                val nearby=rows.asSequence().filter{it.pid==e.pid&&uidIdentity(it.uid)==identity&&
+                    it.epochMillis in (e.epochMillis-30_000)..(e.epochMillis+10_000)&&it!==e}
+                    .toList()
+                val before=nearby.filter{it.epochMillis<e.epochMillis}
+                val after=nearby.filter{it.epochMillis>=e.epochMillis}
+                JSONObject().put("before_rows",before.size).put("after_rows",after.size)
+                    .put("before_warning_or_error_rows",before.count{it.level in setOf("W","E","F")})
+                    .put("after_warning_or_error_rows",after.count{it.level in setOf("W","E","F")})
+            }else null
+            val id=digest("$kind|${e.epochMillis}|$identity|${e.pid}")
             // Event marker identity, not raw log lines or hash of secret text.
             if(kind=="anr"&&pkg!=null&&found.any{it.optString("kind")=="anr"&&it.optString("package_name")==pkg&&
                 kotlin.math.abs(it.optLong("event_at_ms")-e.epochMillis)<=2_000})continue
@@ -115,6 +127,7 @@ internal object IncidentEvidence {
                 .put("app_attribution",if(pkg==null)"unknown" else if(kind=="anr")"system_anr_mentions_installed_package" else if(nativePackage!=null)"debugger_pid_uid_matches_package" else if(declared!=null&&verifiedPackage(declared,uids,identity)==pkg)"process_line_matches_uid" else "unique_uid")
                 .put("app_frames",org.json.JSONArray(frames)).put("cause_classes",org.json.JSONArray(classes)).put("matched_context_rows",context.size+(debugger?.rows?:0))
                 .put("native_frames",org.json.JSONArray(debugger?.frames.orEmpty()))
+                .apply{if(related!=null)put("related_logs",related)}
                 .put("source",source).put("coverage", "Bounded retained Logcat; missing evidence may be overwritten or unavailable")
                 .put("cause_note","Observed symptom or exception, not a proven root cause")
         }

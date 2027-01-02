@@ -195,6 +195,6 @@ internal class IncidentScanGate {
             (previous<=0 || now>=previous && now-previous>=INTERVAL_MS)
         // Filter system/event ANR rows first then crash-only context. Strictly fixed,
         // bounded output, no caller interpolation or system clearing.
-        const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b crash -v uid -v epoch -d -t 1500"
+        const val COMMAND="logcat -b system -b events -v uid -v epoch -d -s ActivityManager:E am_anr:I *:S | tail -n 80; logcat -b main -v uid -v epoch -d -t 250 \"*:W\"; logcat -b crash -v uid -v epoch -d -t 1500"
     }
 }

@@ -42,7 +42,7 @@ internal class IncidentArchive(
     data class Delivery(val id:String,val digest:String,val hash:String,val principal:String)
     data class Read(val body:JSONObject,val delivery:Delivery?)
     private val fields=setOf("id","kind","event_at_ms","captured_at_ms","signature","package_name","app_attribution",
-        "app_frames","cause_classes","native_frames","capture_context","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
+        "app_frames","cause_classes","native_frames","capture_context","related_logs","matched_context_rows","source","coverage","cause_note","window_start_ms","window_end_ms","health")
     private val healthFields=setOf("app_cpu_percent_sum","app_pss_kib","device_available_ram_kib","device_swap_used_kib",
         "device_psi_memory_some_window_percent","device_psi_memory_full_window_percent",
         "device_psi_cpu_some_window_percent","device_psi_cpu_full_window_percent",
@@ -70,6 +70,12 @@ internal class IncidentArchive(
         if(report.has("native_frames")&&(native==null||native.length()>12||(0 until native.length()).any{
             !native.optString(it).matches(Regex("[A-Za-z0-9_.+-]{1,80}\\.so@[0-9a-f]{4,16}"))
         }))return false
+        val related=report.optJSONObject("related_logs")
+        val relatedKeys=setOf("before_rows","after_rows","before_warning_or_error_rows","after_warning_or_error_rows")
+        if(report.has("related_logs")&&(related==null||related.keys().asSequence().toSet()!=relatedKeys||
+            !relatedKeys.all{key->(related.opt(key) as? Number)?.toLong()?.let{it in 0..2000}==true}||
+            related.optInt("before_warning_or_error_rows")>related.optInt("before_rows")||
+            related.optInt("after_warning_or_error_rows")>related.optInt("after_rows")))return false
         val capture=report.optJSONObject("capture_context")
         val captureKeys=setOf("sampled_at_ms","android_sdk","app_version_code_at_capture","available_ram_kib","battery_percent","thermal_status")
         if(report.has("capture_context")&&(capture==null||!capture.keys().asSequence().all{key->
@@ -184,6 +190,8 @@ internal class IncidentArchive(
                         val incoming=report.optJSONArray(key)
                         if(incoming!=null&&incoming.length()>(old.optJSONArray(key)?.length()?:0))next.put(key,incoming)
                     }
+                    val incomingRelated=report.optJSONObject("related_logs")
+                    if(incomingRelated!=null&&!old.has("related_logs"))next.put("related_logs",incomingRelated)
                     if(!old.has("capture_context")&&report.has("capture_context"))next.put("capture_context",report.optJSONObject("capture_context"))
                     if(old.optString("signature")=="fatal_exception_class_unavailable"&&
                         report.optString("signature")!="fatal_exception_class_unavailable")next.put("signature",report.getString("signature"))

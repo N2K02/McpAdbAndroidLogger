@@ -101,6 +101,16 @@ class IncidentEvidenceTest {
         val archive=IncidentArchive({journal},{journal=it},{IncidentClock(t+20,100,1)})
         assertEquals(1,archive.append(listOf(report)))
     }
+    @Test fun nearbyLogCountsAreBoundedAndNeverIncludeOtherProcessesOrRawMessages(){
+        val rows=listOf(row(1,"Other","private warning"),row(2,"Other","other process",pid="999"),
+            row(10,"AndroidRuntime","FATAL EXCEPTION: main"),row(12,"AndroidRuntime","java.lang.IllegalStateException: secret"),
+            row(20_000,"Other","outside window"))
+        val report=IncidentEvidence.collect(rows,mapOf("com.example.app" to "10100"),t+30_000,"synthetic_fixture").single()
+        val counts=report.getJSONObject("related_logs")
+        assertEquals(1,counts.getInt("before_rows"));assertEquals(1,counts.getInt("after_rows"))
+        assertEquals(1,counts.getInt("before_warning_or_error_rows"))
+        assertFalse(report.toString().contains("private warning"));assertFalse(report.toString().contains("secret"))
+    }
     @Test fun plainLanguageNeverClaimsAProvenCause(){
         val report=JSONObject().put("kind","native_crash").put("package_name",JSONObject.NULL)
         assertEquals("Limited evidence · app not identified",IncidentPresentation.evidenceLabel(report))

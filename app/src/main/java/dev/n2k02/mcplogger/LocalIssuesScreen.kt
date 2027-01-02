@@ -343,7 +343,7 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
             }
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Surface(shape=RoundedCornerShape(50),color=container){
-                    Text(when(status){IssueFilter.UNREAD->"Unread";IssueFilter.READ->"AI read";else->"Reviewed"},
+                    Text(when(status){IssueFilter.UNREAD->"Unread";IssueFilter.READ->"AI read";else->"Reviewed by AI"},
                         Modifier.padding(horizontal=10.dp,vertical=5.dp),color=onContainer,
                         style=MaterialTheme.typography.labelSmall)
                 }
@@ -364,7 +364,7 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
                     if(evidence!=null){
                         Text(IncidentPresentation.evidenceLabel(evidence),
                             style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-                    }else Text("Report details unavailable",style=MaterialTheme.typography.bodySmall)
+                    }else Text("Saved details not available yet",style=MaterialTheme.typography.bodySmall)
                     if(evidence!=null&&status!=IssueFilter.PENDING){
                         Button(modifier=Modifier.fillMaxWidth(),onClick={
                             val manager=context.getSystemService(ClipboardManager::class.java)
@@ -416,7 +416,7 @@ private fun IssueCard(row:JSONObject,archive:IncidentArchive,revision:Long,expan
                                         for(n in 0 until array.length())Text(array.optString(n),style=MaterialTheme.typography.bodySmall)
                                     }
                                 }
-                                for(section in listOf("capture_context","health")){
+                                for(section in listOf("capture_context","related_logs","health")){
                                     data.optJSONObject(section)?.let{metrics->
                                         for(key in metrics.keys().asSequence().sorted()){
                                             if(!metrics.isNull(key))Text(key.replace('_',' ')+": "+metrics.optString(key),
