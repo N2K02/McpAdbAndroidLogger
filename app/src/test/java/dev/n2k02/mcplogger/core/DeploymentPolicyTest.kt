@@ -100,7 +100,11 @@ class DeploymentPolicyTest {
         assertEquals("protected_package",JSONObject(blocked.getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text")).getString("status"))
         assertFalse(call(JSONObject(good.toString()).put("package_name","com.aidx.app")).has("error"))
         assertEquals(-32602,call(JSONObject().put("device_id","phone").put("package_name","com.aidx.app")).getJSONObject("error").getInt("code"))
-        assertEquals(3,calls)
+        val plan=JSONArray().put(JSONObject().put("operation","assert_visible").put("selector_type","text").put("selector_value","Example"))
+        assertEquals(-32602,call(JSONObject(good.toString()).put("ui_test_steps",plan)).getJSONObject("error").getInt("code"))
+        assertEquals(-32602,call(JSONObject(good.toString()).put("package_name","com.aidx.app").put("ui_test_steps",JSONArray())).getJSONObject("error").getInt("code"))
+        assertFalse(call(JSONObject(good.toString()).put("package_name","com.aidx.app").put("ui_test_steps",plan)).has("error"))
+        assertEquals(4,calls)
     }
 
 

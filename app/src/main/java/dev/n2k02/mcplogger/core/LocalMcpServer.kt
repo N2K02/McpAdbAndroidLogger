@@ -370,7 +370,7 @@ object LocalMcpServer {
                     },
                     deploymentReader = { name, args ->
                         if (name == "get_deployment_status") ExperimentalDeployments.status(context)
-                        else ExperimentalDeployments.queue(context, args.getString("apk_url"), args.optString("package_name").takeIf { args.has("package_name") })
+                        else ExperimentalDeployments.queue(context, args.getString("apk_url"), args.optString("package_name").takeIf { args.has("package_name") }, UiTestPlan.parse(args.optJSONArray("ui_test_steps")))
                     },
                     incidentReader={name,args->
                         val store=IncidentArchiveDevice.store(context)

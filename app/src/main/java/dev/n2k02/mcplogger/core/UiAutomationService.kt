@@ -28,6 +28,7 @@ import org.json.JSONObject
 /** Local Android consent; bounded same-signer app actions and window-only images; no arbitrary coordinates or remote shell. */
 class UiAutomationService : AccessibilityService() {
     private val proof = UiObservationProof()
+    private val interactionEpoch = java.util.concurrent.atomic.AtomicLong()
     @Volatile private var interrupted = false
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -36,11 +37,13 @@ class UiAutomationService : AccessibilityService() {
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if(event?.eventType==AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+            interactionEpoch.incrementAndGet()
             proof.clear()
             UiAutomationLane.queue.clear()
         }
     }
     override fun onInterrupt() {
+        interactionEpoch.incrementAndGet()
         interrupted=true
         proof.clear()
         UiAutomationLane.queue.clear()
@@ -234,7 +237,8 @@ class UiAutomationService : AccessibilityService() {
     internal fun runTest(session: String,pkg: String,steps: List<UiTestPlan.Step>,permitted: ()->Boolean): JSONObject {
         val results=JSONArray()
         val deadline=SystemClock.elapsedRealtime()+25_000L
-        fun active()=permitted() && ready(pkg) && SystemClock.elapsedRealtime()<deadline
+        val epoch=interactionEpoch.get()
+        fun active()=permitted() && interactionEpoch.get()==epoch && ready(pkg) && SystemClock.elapsedRealtime()<deadline
         fun done(status: String,reason: String)=JSONObject().put("status",status)
             .put("reason",reason).put("steps",results).put("planned_steps",steps.size)
             .put("test_verified",status=="passed").put("next",if(status=="passed") "end_ui_session" else "observe_ui")

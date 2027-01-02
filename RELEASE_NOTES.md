@@ -7,7 +7,7 @@
 - Improved: Error details use a neutral panel instead of a large colored warning background.
 - Improved: Status icons keep meaningful system accents while the text uses readable theme-matched colors.
 
-- Added: AI component inspection, actions, window images, app launch, bounded UI tests and post-install smoke checks in a shared FIFO lane.
+- Added: AI component inspection, actions, window images, app launch, bounded UI tests and automatic post-install smoke or supplied test plans in a shared FIFO lane.
 
 ## Stable
 - Added: Delete a single saved local issue with confirmation, without clearing Android Logcat or other reports.

@@ -8,7 +8,7 @@ internal object LocalMcpProtocol {
     const val VERSION = "2025-11-25"
     // Readable through the original get_device_status tool even when an MCP client
     // still has an old tools/list cache. Never starts a shell diagnostic.
-    const val CATALOG_REVISION = "2027-01-02-ui-session-4"
+    const val CATALOG_REVISION = "2027-01-02-ui-session-5"
     private val names = listOf("get_device_status", "list_installed_apps", "get_live_logs",
         "search_logs", "get_crashes", "get_anrs", "get_cpu_usage",
         "get_frame_timing", "get_performance_snapshot", "get_decoder_surface_profile",
@@ -85,10 +85,13 @@ internal object LocalMcpProtocol {
                         if (name in deploymentTools) {
                             require(deviceIdentity != null && args.opt("device_id") is String &&
                                 args.optString("device_id") == deviceIdentity.optString("device_id"))
-                            val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name", "apk_url") else setOf("device_id")
+                            val allowed = if (name == "queue_experimental_update") setOf("device_id", "package_name", "apk_url", "ui_test_steps") else setOf("device_id")
                             require(args.keys().asSequence().toSet().let { keys -> keys.all { it in allowed } && keys.contains("device_id") && (name != "queue_experimental_update" || keys.contains("apk_url")) })
                             if (args.has("apk_url")) require(args.opt("apk_url") is String && DeploymentPolicy.directRelease(args.optString("apk_url")) != null)
                             if (name == "queue_experimental_update" && args.has("package_name")) require(args.opt("package_name") is String && DeploymentPolicy.validPackage(args.optString("package_name")))
+                            if (name == "queue_experimental_update" && args.has("ui_test_steps")) {
+                                require(args.has("package_name") && UiTestPlan.parse(args.optJSONArray("ui_test_steps")) != null)
+                            }
                         }
                         if (name in uiSessionTools) {
                             require(deviceIdentity != null && args.opt("device_id") is String &&
@@ -220,7 +223,7 @@ internal object LocalMcpProtocol {
             "Acknowledge reviewed report using its read receipt; deletion eligible after 72 hours, never clears Android logs",
             "Save an explicit bounded selected-app health report with CPU/RAM, device-wide PSI, battery and thermal evidence",
             "Read global APK installation consent, queued requests and installation history",
-            "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity."
+            "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity. Optional ui_test_steps run after verified installation and launch in the same exclusive lane."
 ,
             "Reserve one app-scoped UI test session on this phone in FIFO order. This reservation does not grant screen capture or input permission.",
             "Read your own UI session state and queue position. Active session polling renews its bounded idle lease.",
@@ -316,6 +319,7 @@ internal object LocalMcpProtocol {
                     if (name == "queue_experimental_update") {
                         fields.put("package_name", JSONObject().put("type", "string").put("description", "Optional expected installed package name; APK identity is verified"))
                         fields.put("apk_url", JSONObject().put("type","string").put("description","Exact public GitHub release APK URL; any supported release channel"))
+                        fields.put("ui_test_steps", JSONObject("{\"type\":\"array\",\"description\":\"Optional bounded UI test plan to run after verified installation and launch. Requires exact package_name and local UI testing authorization. Only results, not selectors, enter deployment history.\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"operation\":{\"type\":\"string\"},\"selector_type\":{\"type\":\"string\"},\"selector_value\":{\"type\":\"string\"}},\"required\":[\"operation\",\"selector_type\",\"selector_value\"]}}"))
                     }
                 }
                 if (name in uiSessionTools) {

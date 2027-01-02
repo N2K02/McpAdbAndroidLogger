@@ -26,7 +26,7 @@ internal object ExperimentalDeployments {
     private const val PREFS = "experimental_deployments"
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private data class Request(val url: String, val pkg: String?, val id: String = java.util.UUID.randomUUID().toString(),
-        val generation: Long, val deadline: Long = android.os.SystemClock.elapsedRealtime() + 24 * 60 * 60 * 1000L)
+        val generation: Long, val uiPlan: List<UiTestPlan.Step>? = null, val deadline: Long = android.os.SystemClock.elapsedRealtime() + 24 * 60 * 60 * 1000L)
     private val queued = linkedMapOf<String,Request>()
     private val loop = java.util.concurrent.atomic.AtomicBoolean(false)
     private val consentGeneration = java.util.concurrent.atomic.AtomicLong()
@@ -102,19 +102,24 @@ internal object ExperimentalDeployments {
     }
     @Synchronized private fun releaseClaim() { activeRequest = null; revision.value++ }
     private fun requestInfo(r: Request) = JSONObject().put("id",r.id).put("apk_url",r.url)
-        .put("package_name",r.pkg ?: JSONObject.NULL)
-    @Synchronized fun queue(c: Context, apkUrl: String, pkg: String? = null): JSONObject {
+        .put("package_name",r.pkg ?: JSONObject.NULL).apply {
+            r.uiPlan?.let { put("ui_test",JSONObject().put("status","not_run").put("planned_steps",it.size)) }
+        }
+    @Synchronized fun queue(c: Context, apkUrl: String, pkg: String? = null, uiPlan: List<UiTestPlan.Step>? = null): JSONObject {
         if (!remote(c)) return JSONObject().put("status","not_authorized")
         if (DeploymentPolicy.directRelease(apkUrl) == null || (pkg != null && !DeploymentPolicy.validPackage(pkg)))
             return JSONObject().put("status","invalid_release_request")
         if (pkg != null && !DeploymentPolicy.allowedPackage(pkg))
             return JSONObject().put("status","protected_package").put("detail","This app requires a manual update to preserve privileged service availability.")
         if (!MonitorState.foregroundServiceActive.value) return JSONObject().put("status","logger_service_stopped")
+        if (uiPlan != null && (pkg == null || UiAutomationService.connected?.let { it.available() && it.targetAuthorized(pkg) } != true))
+            return JSONObject().put("status","ui_test_authorization_required")
         val request = synchronized(queued) {
             val existing = activeRequest?.takeIf { it.url == apkUrl && it.pkg == pkg } ?: queued.values.firstOrNull { it.url == apkUrl && it.pkg == pkg }
+            if (existing != null && existing.uiPlan != uiPlan) return JSONObject().put("status","deployment_plan_conflict").put("id",existing.id)
             if (existing != null) existing
             else if (queued.size >= 100) null
-            else Request(apkUrl,pkg,generation=consentGeneration.get()).also { queued[it.id]=it }
+            else Request(apkUrl,pkg,generation=consentGeneration.get(),uiPlan=uiPlan?.toList()).also { queued[it.id]=it }
         } ?: return JSONObject().put("status","queue_full")
         revision.value++
         wake.trySend(Unit)
@@ -290,6 +295,18 @@ internal object ExperimentalDeployments {
                         }.getOrElse { JSONObject().put("status","unavailable") }
                         else JSONObject().put("status","skipped").put("reason","authorization_or_device_state")
                         row.put("ui_smoke",uiSmoke)
+                        request.uiPlan?.let { plan ->
+                            current.value = "Running UI test for ${t.repository}"
+                            val service = UiAutomationService.connected
+                            val testResult = if (allowed(c,request) && service != null && service.available() &&
+                                service.targetAuthorized(t.packageName)) runCatching {
+                                service.runTest("deployment:"+request.id,t.packageName,plan) {
+                                    allowed(c,request) && service.available() && service.targetAuthorized(t.packageName)
+                                }
+                            }.getOrElse { JSONObject().put("status","unavailable").put("reason","ui_test_interrupted") }
+                            else JSONObject().put("status","skipped").put("reason","authorization_or_device_state")
+                            row.put("ui_test",testResult)
+                        }
                         row.put("diagnostics",diagnostics).put("status","installed_and_sampled")
                     }
                 } else row.put("launch_result","deferred")

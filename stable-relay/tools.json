@@ -956,7 +956,7 @@
     ]
   },
   {
-    "description": "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity.",
+    "description": "Queue a verified unattended APK update using an exact public GitHub release APK URL. The device identifies the installed package, checks the successful build, digest, signing certificate and newer version. Requires global local installation consent. Optional package_name asserts the expected APK identity. Optional ui_test_steps run after verified installation and launch in the same exclusive lane.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -971,6 +971,32 @@
         "apk_url": {
           "type": "string",
           "description": "Exact public GitHub release APK URL; any supported release channel"
+        },
+        "ui_test_steps": {
+          "type": "array",
+          "description": "Optional bounded UI test plan to run after verified installation and launch. Requires exact package_name and local UI testing authorization. Only results, not selectors, enter deployment history.",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "selector_type": {
+                "type": "string"
+              },
+              "selector_value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "selector_type",
+              "selector_value"
+            ]
+          }
         }
       },
       "type": "object",
