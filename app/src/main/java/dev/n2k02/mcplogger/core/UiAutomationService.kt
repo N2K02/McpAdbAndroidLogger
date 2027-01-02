@@ -39,24 +39,33 @@ class UiAutomationService : AccessibilityService() {
         onInterrupt()
         super.onDestroy()
     }
-    private fun ready(pkg: String): Boolean {
-        if(connected!==this || interrupted || !MonitorState.foregroundServiceActive.value ||
-            LogMonitorService.quitLifecycle.quitting ||
-            getSystemService(PowerManager::class.java)?.isInteractive!=true ||
-            getSystemService(KeyguardManager::class.java)?.isDeviceLocked!=false) return false
-        return runCatching {
-            val info=packageManager.getApplicationInfo(pkg,0)
-            UiAutomationPolicy.permitted(pkg,packageManager.checkSignatures(packageName,pkg)==PackageManager.SIGNATURE_MATCH,
-                info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0,packageName)
-        }.getOrDefault(false)
+    internal fun available(): Boolean = connected === this && !interrupted &&
+        MonitorState.foregroundServiceActive.value && !LogMonitorService.quitLifecycle.quitting
+
+    internal fun targetAuthorized(pkg: String): Boolean = runCatching {
+        val info=packageManager.getApplicationInfo(pkg,0)
+        UiAutomationPolicy.permitted(pkg,packageManager.checkSignatures(packageName,pkg)==PackageManager.SIGNATURE_MATCH,
+            info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0,packageName)
+    }.getOrDefault(false)
+
+    private fun readiness(pkg: String): String? = when {
+        !available() -> "local_authorization_required"
+        !targetAuthorized(pkg) -> "target_not_authorized"
+        getSystemService(PowerManager::class.java)?.isInteractive!=true ||
+            getSystemService(KeyguardManager::class.java)?.isDeviceLocked!=false -> "screen_locked_or_off"
+        else -> null
     }
+    private fun ready(pkg: String) = readiness(pkg) == null
     private data class Entry(val id: String,val node: AccessibilityNodeInfo)
     private class Capture(val entries: List<Entry>,val data: JSONArray,val fingerprint: String): AutoCloseable {
         @Suppress("DEPRECATION") // Required on API 26-32.
         override fun close() { entries.forEach { it.node.recycle() } }
     }
     private fun unavailable(reason: String)=JSONObject().put("status",reason)
-        .put("next","observe_ui").put("retry_after_ms",750)
+        .put("next",when(reason) {
+            "local_authorization_required","target_not_authorized","screen_locked_or_off","session_ended" -> "end_ui_session"
+            else -> "observe_ui"
+        }).put("retry_after_ms",750)
 
     @Suppress("DEPRECATION") // Recycle handles on API 26-32.
     private fun capture(pkg: String): Capture? {
@@ -94,7 +103,7 @@ class UiAutomationService : AccessibilityService() {
                 }
                 if(node.childCount>250 || (id.count { it=='.' }>=24 && node.childCount>0)) return null
                 for(i in 0 until node.childCount) {
-                    val child=node.getChild(i) ?: continue
+                    val child=node.getChild(i) ?: return null
                     entries.add(Entry("$id.$i",child))
                     if(entries.size>250) return null
                 }
@@ -110,9 +119,11 @@ class UiAutomationService : AccessibilityService() {
         .put("next","perform_ui_action").put("screen_content","accessibility_components_only")
     internal fun observe(session: String,pkg: String): JSONObject {
         proof.clear()
+        readiness(pkg)?.let { return unavailable(it) }
         return capture(pkg)?.use { feedback(session,it) } ?: unavailable("target_not_ready_or_private")
     }
     internal fun act(session: String,pkg: String,snapshot: String,nodeId: String,action: String,permitted: ()->Boolean): JSONObject {
+        readiness(pkg)?.let { proof.clear(); return unavailable(it) }
         val code=ACTIONS[action] ?: return unavailable("unsupported_action")
         val accepted=capture(pkg)?.use { current ->
             if(!proof.consume(session,snapshot,current.fingerprint,SystemClock.elapsedRealtime())) return unavailable("stale_snapshot")
@@ -122,7 +133,7 @@ class UiAutomationService : AccessibilityService() {
                 (Build.VERSION.SDK_INT>=34 && node.isAccessibilityDataSensitive) ||
                 !node.isEnabled || node.actionList.none { it.id==code }) return unavailable("action_rejected")
             node.performAction(code)
-        } ?: return unavailable("target_not_ready_or_private")
+        } ?: run { proof.clear(); return unavailable("target_not_ready_or_private") }
         val next=if(permitted()) observe(session,pkg) else unavailable("session_ended")
         return JSONObject().put("status",if(accepted) "action_accepted" else "action_rejected")
             .put("action_accepted",accepted).put("effect_verified",false)

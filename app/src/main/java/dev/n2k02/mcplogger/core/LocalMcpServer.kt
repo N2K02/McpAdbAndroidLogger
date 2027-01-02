@@ -319,7 +319,7 @@ object LocalMcpServer {
                             val sid=args.getString("session_id")
                             val pkg=args.getString("package_name")
                             val valid={ active && clients.isCurrent(generation) && uiSessions.canAct(incidentPrincipal,sid,pkg) }
-                            if(service==null) JSONObject().put("status","local_authorization_required").put("next","enable_android_accessibility_locally")
+                            if(service==null || !service.available()) JSONObject().put("status","local_authorization_required").put("next","enable_android_accessibility_locally")
                             else try {
                                 uiSessions.withActive(incidentPrincipal,sid,pkg) {
                                     if(!valid()) JSONObject().put("status","session_ended")
@@ -332,13 +332,21 @@ object LocalMcpServer {
                         } else synchronized(lock) {
                             check(active && clients.isCurrent(generation))
                             val view = when (name) {
-                                "queue_ui_session" -> uiSessions.request(incidentPrincipal, args.getString("request_id"), args.getString("package_name"))
+                                "queue_ui_session" -> {
+                                    val service = UiAutomationService.connected
+                                    val pkg = args.getString("package_name")
+                                    when {
+                                        service == null || !service.available() -> UiSessionQueue.View("local_authorization_required")
+                                        !service.targetAuthorized(pkg) -> UiSessionQueue.View("target_not_authorized")
+                                        else -> uiSessions.request(incidentPrincipal, args.getString("request_id"), pkg)
+                                    }
+                                }
                                 "get_ui_session_status" -> uiSessions.status(incidentPrincipal, args.getString("session_id"))
                                 "end_ui_session" -> uiSessions.end(incidentPrincipal, args.getString("session_id"))
                                 else -> throw IllegalArgumentException()
                             }
-                            JSONObject().put("status",view.status).put("screen_control_available",UiAutomationService.connected!=null).apply {
-                                put("semantic_ui_available",UiAutomationService.connected!=null)
+                            JSONObject().put("status",view.status).put("screen_control_available",UiAutomationService.connected?.available()==true).apply {
+                                put("semantic_ui_available",UiAutomationService.connected?.available()==true)
                                 put("screenshot_available",false)
                                 put("next",when(view.status) { "active" -> "observe_ui"; "queued","ending" -> "get_ui_session_status"; else -> "none" })
                                 if(view.status=="queued" || view.status=="ending") put("retry_after_ms",1500)
