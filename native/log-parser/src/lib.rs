@@ -97,15 +97,17 @@ fn scan(input: &[u16], output: &mut [i32]) -> Option<usize> {
         while end < input.len() && !matches!(input[end], 10 | 13) { end += 1; }
         if used / STRIDE >= MAX_ROWS { return None; }
         let record = output.get_mut(used..used + STRIDE)?;
-        record.fill(0);
         record[0] = start as i32;
         record[1] = end as i32;
         if let Some(ranges) = canonical(&input[start..end]) {
+            // All thirteen remaining slots are assigned; no pre-clear needed.
             for (out, offset) in record[2..].iter_mut().zip(ranges) {
                 *out = (start + offset) as i32;
             }
         } else {
             record[2] = -1;
+            // A fallback row must never expose stale offsets from a previous scan.
+            record[3..].fill(0);
         }
         used += STRIDE;
         if end == input.len() { return Some(used); }
@@ -188,6 +190,19 @@ mod tests {
         assert_eq!(scan(&input, &mut out), Some(STRIDE*4));
         let ranges: Vec<_> = out.chunks_exact(STRIDE).map(|r| (r[0],r[1],r[2])).collect();
         assert_eq!(ranges, vec![(0,1,-1),(3,4,-1),(5,6,-1),(7,7,-1)]);
+    }
+    #[test]
+    fn reused_output_overwrites_every_record_slot() {
+        let input = units("1720012345.0 1 2 3 I tag: hello\r\ninvalid\n1720012345.1 1 2 3 W tag: later\n");
+        let mut clean = [0; STRIDE * 5];
+        let mut dirty = [i32::MAX; STRIDE * 5];
+        let used = scan(&input, &mut clean).unwrap();
+        assert_eq!(scan(&input, &mut dirty), Some(used));
+        assert_eq!(&dirty[..used], &clean[..used]);
+        assert_eq!(dirty[2], clean[2]);
+        assert_eq!(dirty[STRIDE + 2], -1);
+        assert!(dirty[STRIDE + 3..2 * STRIDE].iter().all(|&v| v == 0));
+        assert!(dirty[used..].iter().all(|&v| v == i32::MAX));
     }
     #[test]
     fn bounded_capacity_and_lengths() {

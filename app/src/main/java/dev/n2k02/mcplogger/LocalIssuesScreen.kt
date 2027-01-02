@@ -293,7 +293,7 @@ internal fun LocalIssuesScreen(modifier:Modifier=Modifier) {
                 onDelete={if(!deleting)deleteTarget=DeleteTarget(id,row.issueTitle(),row.optLong("event_at_ms"))},deleteEnabled=!deleting)
         }
         item(key="privacy"){
-            Text("Private on-device reports. Reviewed reports are eligible for cleanup after 72 hours.",
+            Text("Private on-device reports. Only a successfully delivered, authenticated review can start the 72-hour grace period.",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

@@ -1,4 +1,5 @@
 ## Experimental
+- Improved: Rust log parsing avoids redundant clearing of canonical row offsets while invalid rows retain safe fallback values.
 - Added: Automatic verified APK deployments with per-app release channels and installation history.
 - Added: Locally authorized MCP deployment status and update requests.
 - Changed: Emulator checks are manual; automatic APK builds retain compilation, tests, lint and signature checks.
