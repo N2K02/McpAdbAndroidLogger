@@ -1242,5 +1242,67 @@
         "type": "oauth2"
       }
     ]
+  },
+  {
+    "description": "Run a bounded sequential UI test (1-8 steps) in the active exclusive session. Exact selectors, assertions and semantic actions; stop on first failure. Action tests require a final assertion.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact active UI session ID"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact session target package"
+        },
+        "steps": {
+          "type": "array",
+          "description": "Each step has operation, selector_type (resource_id, text, description), selector_value. Operations: click, long_click, scroll_forward, scroll_backward, assert_visible, assert_checked, assert_unchecked, assert_enabled, assert_disabled, wait_visible.",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "selector_type": {
+                "type": "string"
+              },
+              "selector_value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "selector_type",
+              "selector_value"
+            ]
+          }
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id",
+        "package_name",
+        "steps"
+      ]
+    },
+    "name": "run_ui_test",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
   }
 ]

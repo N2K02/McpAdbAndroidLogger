@@ -314,7 +314,7 @@ object LocalMcpServer {
                 val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
                 val result = LocalMcpProtocol.execute(request,
                     uiSessionReader = { name, args ->
-                        if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image")) {
+                        if (name in setOf("observe_ui","perform_ui_action","launch_ui_app","capture_ui_image","run_ui_test")) {
                             val service=UiAutomationService.connected
                             val sid=args.getString("session_id")
                             val pkg=args.getString("package_name")
@@ -323,11 +323,15 @@ object LocalMcpServer {
                             else try {
                                 uiSessions.withActive(incidentPrincipal,sid,pkg) {
                                     if(!valid()) JSONObject().put("status","session_ended")
-                                    else when(name) {
+                                    else {
+                                        val response=when(name) {
                                         "observe_ui" -> service.observe(sid,pkg)
                                         "launch_ui_app" -> service.launch(sid,pkg,valid)
                                         "capture_ui_image" -> service.image(sid,pkg,valid)
+                                        "run_ui_test" -> service.runTest(sid,pkg,requireNotNull(UiTestPlan.parse(args.optJSONArray("steps"))),valid)
                                         else -> service.act(sid,pkg,args.getString("snapshot_id"),args.getString("node_id"),args.getString("action"),args.optString("text").takeIf { args.has("text") },valid)
+                                        }
+                                        if(valid()) response else JSONObject().put("status","session_ended").put("next","end_ui_session")
                                     }
                                 }
                             } catch (_: IllegalStateException) {

@@ -14,6 +14,8 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Executor
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -108,6 +110,7 @@ class UiAutomationService : AccessibilityService() {
                         .put("checkable",node.isCheckable).put("selected",node.isSelected)
                         .put("editable",node.isEditable).put("actions",actions)
                         .put("bounds",JSONArray(listOf(bounds.left,bounds.top,bounds.right,bounds.bottom)))
+                    if(node.isEditable) row.put("has_text",!node.text.isNullOrBlank())
                     if(!node.isEditable) row.put("text",node.text?.toString()?.take(160).orEmpty())
                         .put("description",node.contentDescription?.toString()?.take(160).orEmpty())
                     data.put(row)
@@ -157,6 +160,10 @@ class UiAutomationService : AccessibilityService() {
         if(!permitted()) return unavailable("session_ended")
         // Repeated launch requests do not relaunch an already observed target.
         capture(pkg)?.use { return feedback(session,it).put("launch_status","already_foreground") }
+        // Never relaunch if the current target is present but its screen is private or incomplete.
+        @Suppress("DEPRECATION")
+        val foregroundTarget=rootInActiveWindow?.let { try { it.packageName?.toString()==pkg } finally { it.recycle() } }==true
+        if(foregroundTarget) return unavailable("target_not_ready_or_private")
         val intent=packageManager.getLaunchIntentForPackage(pkg) ?: return unavailable("launch_unavailable")
         if(intent.component?.packageName!=pkg || !permitted() || !ready(pkg)) return unavailable("launch_rejected")
         proof.clear()
@@ -198,18 +205,20 @@ class UiAutomationService : AccessibilityService() {
         // Callback owns and always closes the hardware buffer, even on timeout.
         val latch=CountDownLatch(1)
         val data=AtomicReference<String?>()
-        takeScreenshotOfWindow(windowId, mainExecutor, object: TakeScreenshotCallback {
+        val accepting=AtomicBoolean(true)
+        val executor=Executor { command -> Thread(command,"ui-window-image").apply { isDaemon=true }.start() }
+        takeScreenshotOfWindow(windowId, executor, object: TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 val buffer=result.hardwareBuffer
                 try {
-                    if(latch.count==0L || buffer.width.toLong()*buffer.height>12_000_000L) return
+                    if(!accepting.get() || buffer.width.toLong()*buffer.height>12_000_000L) return
                     val hardware=Bitmap.wrapHardwareBuffer(buffer,result.colorSpace) ?: return
                     try {
                         val scale=minOf(1.0,960.0/maxOf(hardware.width,hardware.height))
                         val small=Bitmap.createScaledBitmap(hardware,maxOf(1,(hardware.width*scale).toInt()),maxOf(1,(hardware.height*scale).toInt()),true)
                         try {
                             val bytes=ByteArrayOutputStream()
-                            if(small.compress(Bitmap.CompressFormat.JPEG,65,bytes) && bytes.size()<=300_000)
+                            if(accepting.get() && small.compress(Bitmap.CompressFormat.JPEG,65,bytes) && bytes.size()<=300_000)
                                 data.set(Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP))
                         } finally { if(small!==hardware) small.recycle() }
                     } finally { hardware.recycle() }
@@ -218,7 +227,55 @@ class UiAutomationService : AccessibilityService() {
             }
             override fun onFailure(errorCode: Int) { latch.countDown() }
         })
-        return if(latch.await(5,TimeUnit.SECONDS)) data.get() else null
+        return try { if(latch.await(5,TimeUnit.SECONDS)) data.get() else null }
+        finally { accepting.set(false) }
+    }
+
+    internal fun runTest(session: String,pkg: String,steps: List<UiTestPlan.Step>,permitted: ()->Boolean): JSONObject {
+        val results=JSONArray()
+        val deadline=SystemClock.elapsedRealtime()+25_000L
+        fun active()=permitted() && ready(pkg) && SystemClock.elapsedRealtime()<deadline
+        fun done(status: String,reason: String)=JSONObject().put("status",status)
+            .put("reason",reason).put("steps",results).put("planned_steps",steps.size)
+            .put("test_verified",status=="passed").put("next",if(status=="passed") "end_ui_session" else "observe_ui")
+        for((index,step) in steps.withIndex()) {
+            if(!active()) return done("stopped","session_ended_or_deadline")
+            var observation=observe(session,pkg)
+            var matches=UiTestPlan.matches(observation.optJSONArray("components"),step)
+            // Bounded wait: never keep polling a private or unauthorized UI.
+            if(step.operation=="wait_visible") repeat(3) {
+                if(matches.isEmpty() && active() && observation.optString("status")=="observed") {
+                    Thread.sleep(300)
+                    observation=observe(session,pkg)
+                    matches=UiTestPlan.matches(observation.optJSONArray("components"),step)
+                }
+            }
+            val row=JSONObject().put("index",index).put("operation",step.operation)
+            results.put(row)
+            if(!active() || observation.optString("status")!="observed") {
+                row.put("status","unavailable")
+                return done("stopped","observation_unavailable")
+            }
+            if(matches.size!=1) {
+                row.put("status",if(matches.isEmpty()) "not_found" else "ambiguous")
+                return done("failed","selector_not_unique")
+            }
+            val target=matches.single()
+            if(step.operation in UiTestPlan.mutations) {
+                val reply=act(session,pkg,observation.optString("snapshot_id"),target.optString("node_id"),step.operation,null,::active)
+                if(!reply.optBoolean("action_accepted")) {
+                    row.put("status",reply.optString("status","action_rejected"))
+                    return done("failed","action_not_accepted")
+                }
+                row.put("status","action_accepted").put("effect_verified",false)
+                Thread.sleep(350)
+            } else {
+                val passed=UiTestPlan.assertion(target,step.operation)
+                row.put("status",if(passed) "assertion_passed" else "assertion_failed")
+                if(!passed) return done("failed","assertion_failed")
+            }
+        }
+        return if(active()) done("passed","all_steps_and_assertions_completed") else done("stopped","session_ended_or_deadline")
     }
 
     companion object {
