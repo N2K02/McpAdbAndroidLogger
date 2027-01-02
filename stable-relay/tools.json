@@ -988,5 +988,100 @@
         "type": "oauth2"
       }
     ]
+  },
+  {
+    "description": "Reserve one app-scoped UI test session on this phone in FIFO order. This reservation does not grant screen capture or input permission.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Exact target Android package"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Unique job ID, reused for retries only; 16-80 URL-safe characters"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "package_name",
+        "request_id"
+      ]
+    },
+    "name": "queue_ui_session",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "Read your own UI session state and queue position. Active session polling renews its bounded idle lease.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact session ID returned by queue_ui_session"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id"
+      ]
+    },
+    "name": "get_ui_session_status",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
+  },
+  {
+    "description": "End your active UI session or cancel your queued session; the next queued session becomes eligible.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "Exact selected device_id from device status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Exact session ID returned by queue_ui_session"
+        }
+      },
+      "type": "object",
+      "required": [
+        "device_id",
+        "session_id"
+      ]
+    },
+    "name": "end_ui_session",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "logcat:read"
+        ],
+        "type": "oauth2"
+      }
+    ]
   }
 ]

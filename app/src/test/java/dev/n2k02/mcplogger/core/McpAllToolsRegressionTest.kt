@@ -5,7 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/** All 35 public MCP tools must remain invocable and return valid JSON-RPC. */
+/** All 38 public MCP tools must remain invocable and return valid JSON-RPC. */
 class McpAllToolsRegressionTest {
     private val app = "dev.n2k02.mcplogger"
     private val appTools = setOf("get_app_runtime", "get_app_ops",
@@ -35,6 +35,11 @@ class McpAllToolsRegressionTest {
             args.put("device_id", "synthetic-device")
             if (tool == "queue_experimental_update") args.put("apk_url", "https://github.com/N2K02/AIDX/releases/download/experimental-pr-6-run-98/AIDX.apk")
         }
+        if (tool in LocalMcpProtocol.uiSessionTools) {
+            args.put("device_id", "synthetic-device")
+            if (tool == "queue_ui_session") args.put("request_id", "synthetic-request-01").put("package_name", app)
+            else args.put("session_id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        }
         if (tool == "search_logs") args.put("query", "AndroidRuntime")
         if (tool == "get_surfaceflinger_activity" ||
             tool == "get_surfaceflinger_perfetto") args.put("duration_seconds", 3)
@@ -45,14 +50,15 @@ class McpAllToolsRegressionTest {
 
     @Test fun allAdvertisedToolsHaveDispatchCoverage() {
         val catalog = LocalMcpProtocol.builtInToolNames()
-        assertEquals(35, catalog.size)
-        assertEquals(35, catalog.distinct().size)
+        assertEquals(38, catalog.size)
+        assertEquals(38, catalog.distinct().size)
         catalog.forEach { tool ->
             val result = LocalMcpProtocol.execute(request(tool),
                 logsReader = { emptyList() },
                 appsReader = { listOf(app) },
                 captureReader = { emptyList() },
                 deviceIdentity=JSONObject().put("device_id","synthetic-device"),
+                uiSessionReader = { name, _ -> assertTrue(name in LocalMcpProtocol.uiSessionTools); JSONObject().put("status","ok") },
                 deploymentReader = { name, _ -> assertTrue(name in LocalMcpProtocol.deploymentTools); JSONObject().put("status","ok") },
                 incidentReader={name,_ -> assertTrue(name in LocalMcpProtocol.incidentTools);JSONObject().put("status","ok")},
                 performanceReader = { name, _ ->

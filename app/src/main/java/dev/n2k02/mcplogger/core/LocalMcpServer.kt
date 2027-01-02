@@ -40,10 +40,12 @@ object LocalMcpServer {
     @Volatile private var active = false
     private val lock = Any()
     private val clients = LocalMcpSocketRegistry()
+    private val uiSessions = UiSessionQueue { android.os.SystemClock.elapsedRealtime() }
 
     fun start(context: Context): Boolean = synchronized(lock) {
         if (active && listener?.isClosed == false) return@synchronized true
         active = false
+        uiSessions.clear()
         clients.stop()
         workers?.shutdownNow()
         workers = null
@@ -67,7 +69,7 @@ object LocalMcpServer {
                             workerPool.execute {
                                 try {
                                     if (clients.isCurrent(generation))
-                                        handle(client, context.applicationContext)
+                                        handle(client, context.applicationContext, generation)
                                 } finally {
                                     runCatching { client.close() }
                                     clients.release(client)
@@ -102,6 +104,7 @@ object LocalMcpServer {
 
     fun stop() = synchronized(lock) {
         active = false
+        uiSessions.clear()
         clients.stop()
         // Interrupt active handlers and discard queued work on Stop/Quit.
         workers?.shutdownNow()
@@ -157,7 +160,7 @@ object LocalMcpServer {
                 """{"error":"temporarily_unavailable","error_description":"OAuth storage unavailable; retry later"}""")
         }
 
-    private fun handle(client: Socket, context: Context) {
+    private fun handle(client: Socket, context: Context, generation: Long) {
         client.use { socket ->
             try {
                 socket.soTimeout = 7000
@@ -310,6 +313,22 @@ object LocalMcpServer {
                 var incidentDelivery:IncidentArchive.Delivery?=null
                 val incidentPrincipal=IncidentEvidence.digest(McpDeviceIdentity.id(context)+"|"+agent.id)
                 val result = LocalMcpProtocol.execute(request,
+                    uiSessionReader = { name, args ->
+                        synchronized(lock) {
+                            check(active && clients.isCurrent(generation))
+                            val view = when (name) {
+                                "queue_ui_session" -> uiSessions.request(incidentPrincipal, args.getString("request_id"), args.getString("package_name"))
+                                "get_ui_session_status" -> uiSessions.status(incidentPrincipal, args.getString("session_id"))
+                                "end_ui_session" -> uiSessions.end(incidentPrincipal, args.getString("session_id"))
+                                else -> throw IllegalArgumentException()
+                            }
+                            JSONObject().put("status", view.status).put("screen_control_available", false).apply {
+                                view.sessionId?.let { put("session_id", it) }
+                                view.packageName?.let { put("package_name", it) }
+                                view.position?.let { put("queue_position", it) }
+                            }
+                        }
+                    },
                     deploymentReader = { name, args ->
                         if (name == "get_deployment_status") ExperimentalDeployments.status(context)
                         else ExperimentalDeployments.queue(context, args.getString("apk_url"), args.optString("package_name").takeIf { args.has("package_name") })
@@ -400,7 +419,7 @@ object LocalMcpServer {
                     // A receipt becomes usable only after successful complete write.
                     runCatching{IncidentArchiveDevice.store(context).delivered(delivery)}
                 }
-                val incidentCall=request.optJSONObject("params")?.optString("name") in (LocalMcpProtocol.incidentTools + LocalMcpProtocol.deploymentTools)
+                val incidentCall=request.optJSONObject("params")?.optString("name") in (LocalMcpProtocol.incidentTools + LocalMcpProtocol.deploymentTools + LocalMcpProtocol.uiSessionTools)
                 // Capture the same response payload prepared for and written to
                 // this authenticated MCP connection. No HTTP/OAuth headers saved.
                 McpAuditStore.record(context, agent,

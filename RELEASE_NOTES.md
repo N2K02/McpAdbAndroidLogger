@@ -14,3 +14,5 @@
 - Improved: Frame timing diagnostics flag sustained slowdowns within a single measured capture.
 - Changed: Neutral charcoal surfaces and grouped Settings adapt the controls to the system theme.
 - Improved: Update metadata validation, download handling and neutral update panels with system accents.
+
+- Add device-side FIFO UI test session reservations with bounded expiry, ownership and cancellation; screen interaction remains unavailable.

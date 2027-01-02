@@ -8,7 +8,7 @@ import java.io.File
 class ShizukuTransportProfileContractTest {
     @Test fun transportToolIsPublishedWithoutIntegratedAdbDependencies() {
         val names = LocalMcpProtocol.builtInToolNames()
-        assertEquals(35, names.size)
+        assertEquals(38, names.size)
         assertEquals(1, names.count { it == "get_adb_transport_profile" })
         val listed = LocalMcpProtocol.execute(JSONObject()
             .put("jsonrpc", "2.0").put("id", 1).put("method", "tools/list"))!!
